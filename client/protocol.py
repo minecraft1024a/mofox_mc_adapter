@@ -78,12 +78,19 @@ class SelfDiedPayload(TypedDict, total=False):
 
     bot 仍连接在 MC 服务器，只是处于死亡状态，等待重生或处于死亡屏幕。
     不应将此事件视为断线。
+
+    ``killer`` / ``death_message`` / ``cause`` 由 bridge 通过监听 MC 服务器的
+    死亡消息（``translate`` 前缀为 ``death.attack.*`` 的系统消息）填充。
+    若服务器未发送死亡消息，或在超时窗口内未收到，这三个字段为空字符串。
     """
 
     type: Required[str]
     username: Required[str]
     uuid: Required[str]
     timestamp: NotRequired[int]
+    killer: NotRequired[str]
+    death_message: NotRequired[str]
+    cause: NotRequired[str]
 
 
 class SelfRespawnedPayload(TypedDict, total=False):

@@ -132,6 +132,15 @@ class MCAdapterConfig(BaseConfig):
             label="私聊作为聊天",
             tag="general",
         )
+        forward_death_messages: bool = Field(
+            default=True,
+            description=(
+                "是否将 bot 死亡事件转化为文字（如 '你被xxx杀死了'）注入聊天流，"
+                "让核心/AI 感知 bot 死亡；关闭后仅触发事件，不注入聊天流"
+            ),
+            label="转发死亡消息",
+            tag="general",
+        )
 
     plugin: PluginSection = Field(default_factory=PluginSection)
     bot: BotSection = Field(default_factory=BotSection)

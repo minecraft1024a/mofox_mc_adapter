@@ -45,6 +45,12 @@ export interface SelfDiedPayload {
   username: string;
   uuid: string;
   timestamp: number;
+  /** 击杀者名称（玩家/生物击杀时），环境死亡（摔落/岩浆等）为空字符串 */
+  killer?: string;
+  /** MC 服务器原始死亡消息文本（如 "MoFox_Bot was slain by Zombie"） */
+  death_message?: string;
+  /** 死亡原因 translate key（如 "death.attack.player" / "death.attack.fall"） */
+  cause?: string;
 }
 
 /** Bot 死亡后重生（spawn 事件在 hasSpawned=true 时触发）。 */

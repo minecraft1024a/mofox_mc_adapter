@@ -1,14 +1,17 @@
 """MC Adapter - Minecraft 平台适配器。
 
 适配器作为 WebSocket 客户端连接到 Node.js bridge 进程，负责：
-1. 入站：将 bridge 推送的 JSON 消息（chat/whisper/system_message）转换为
-   mofox-wire 的 MessageEnvelope，并交给 core_sink。
+1. 入站：将 bridge 推送的 JSON 消息（chat/whisper/system_message/self_died 等）
+   转换为 mofox-wire 的 MessageEnvelope，并交给 core_sink。
 2. 出站（普通聊天）：将核心下发的 MessageEnvelope 中的文本段转换为 bridge 的
    send_chat 指令，通过 WebSocket 发回 bridge。
 3. 出站（适配器命令）：识别核心下发的 adapter_command 段，转发为 bridge RPC
    调用，等待 bridge rpc_response 后构造 adapter_response 信封回送核心。
    这条路径与 AdapterManager.send_adapter_command 对接，供 MCBridgeService
    或其他插件通过 adapter_api.send_adapter_command 调用。
+4. 事件系统：每条 bridge 入站消息（即一次"API 回传"）都会按其 type 派发同名
+   事件到全局事件总线（事件名前缀 ``mc_adapter.``），供外部组件订阅。例如
+   bot 死亡时除转化为文字注入聊天流外，还会发布 ``mc_adapter.self_died`` 事件。
 
 v1 仅支持纯文本聊天；后续可通过在 bridge HANDLERS 中新增方法 + 在本适配器
 的 _handle_adapter_command 中登记 action 派发，扩展更多能力（移动/交互等），
@@ -31,7 +34,9 @@ from mofox_wire import (
 from mofox_wire.types import UserRole
 
 from src.app.plugin_system.api.log_api import get_logger
+from src.core.config.core_config import get_core_config
 from src.core.components.base import BaseAdapter
+from src.kernel.event import get_event_bus
 
 from .config import MCAdapterConfig
 from .protocol import (
@@ -60,12 +65,59 @@ SEG_TYPE_ADAPTER_COMMAND = "adapter_command"
 #: adapter_response 段的 type 标识（适配器回送给核心，由 message receiver 解析）
 SEG_TYPE_ADAPTER_RESPONSE = "adapter_response"
 
+#: 事件总线前缀：所有 MC 适配器事件均以此前缀发布到全局事件总线，
+#: 事件名为 ``EVENT_PREFIX + <bridge incoming type>``，如 ``mc_adapter.self_died``。
+EVENT_PREFIX = "mc_adapter."
+
+#: 死亡原因（MC ``translate`` key）到中文描述的映射。
+#: 仅覆盖无 killer 的环境死亡；有 killer 时统一格式化为 "你被{killer}杀死了"。
+_DEATH_CAUSE_MESSAGES: dict[str, str] = {
+    "death.attack.fall": "你摔死了",
+    "death.attack.lava": "你被岩浆烧死了",
+    "death.attack.inFire": "你被火烧死了",
+    "death.attack.onFire": "你被烧死了",
+    "death.attack.drown": "你淹死了",
+    "death.attack.starve": "你饿死了",
+    "death.attack.cactus": "你被仙人掌扎死了",
+    "death.attack.lightningBolt": "你被雷劈死了",
+    "death.attack.wither": "你被凋零杀死了",
+    "death.attack.magic": "你被魔法杀死了",
+    "death.attack.explosion": "你被炸死了",
+    "death.attack.explosion.player": "你被炸死了",
+    "death.attack.outOfWorld": "你掉出了世界",
+    "death.attack.flyIntoWall": "你撞墙死了",
+    "death.attack.hotFloor": "你被烫死了",
+    "death.attack.generic": "你死亡了",
+    "death.attack.anvil": "你被铁砧砸死了",
+    "death.attack.fallingBlock": "你被掉落的方块砸死了",
+    "death.attack.inWall": "你被憋死了",
+    "death.attack.fireworks": "你被烟花炸死了",
+}
+
 
 class MCAdapter(BaseAdapter):
     """Minecraft 平台适配器。
 
     通过 WebSocket 连接 mineflayer bridge，将 MC 聊天事件桥接进 Neo-MoFox 核心，
     并支持通过 adapter_command 通道调用 bridge 暴露的 RPC 方法。
+
+    事件系统：
+        每条 bridge 入站消息（即一次"API 回传"）都会按其 ``type`` 字段派发同名
+        事件到全局事件总线（``src.kernel.event.get_event_bus``），事件名形如
+        ``mc_adapter.<type>``（如 ``mc_adapter.self_died`` / ``mc_adapter.chat``）。
+        事件参数为 ``{"type": ..., "raw": <原始 payload>, "adapter": <签名>,
+        "platform": "minecraft"}``。外部组件可通过 ``get_event_bus().subscribe``
+        订阅这些事件，无需修改适配器内部逻辑即可响应 bridge 事件。
+
+    死亡消息处理：
+        bridge 的 ``self_died`` 仅携带 ``username``/``uuid``/``timestamp`` 基础
+        信息，以及（若成功捕获）``killer``/``death_message``/``cause``。
+        本适配器将其转译为中文文字信封注入聊天流：
+        - 有 killer 时格式化为 ``你被{killer}杀死了``
+        - 无 killer 时按 ``cause`` 查 ``_DEATH_CAUSE_MESSAGES``，未命中则兜底
+          ``你死亡了``
+        受 ``features.forward_death_messages`` 配置项控制；关闭后仅派发事件，
+        不注入聊天流。
     """
 
     adapter_name = "mc_adapter"
@@ -162,14 +214,23 @@ class MCAdapter(BaseAdapter):
             raw: bridge 推送的 JSON 字典。
 
         Returns:
-            MessageEnvelope | None：可识别的聊天/系统消息返回信封；
+            MessageEnvelope | None：可识别的聊天/系统/死亡消息返回信封；
             生命周期事件与 RPC 响应返回 None（已在内部处理）。
+
+        Note:
+            每条入站消息（即一次"API 回传"）都会先按其 ``type`` 派发同名事件
+            到全局事件总线（事件名前缀 ``mc_adapter.``），再走适配器自身的
+            消息处理流程。事件派发失败不影响后续处理。
         """
         if not isinstance(raw, dict):
             logger.warning(f"收到非 dict 消息: {raw!r}")
             return None
 
         msg_type = raw.get("type")
+
+        # 事件派发：每个 bridge 入站消息都触发一次同名事件
+        if isinstance(msg_type, str):
+            await self._publish_bridge_event(msg_type, raw)
 
         # RPC 响应：匹配响应池中的 Future
         if msg_type == INCOMING_TYPE_RPC_RESPONSE:
@@ -195,11 +256,21 @@ class MCAdapter(BaseAdapter):
             return None
 
         if msg_type == INCOMING_TYPE_SELF_DIED:
-            # bot 死亡但仍连接在服务器，不视为断线；仅记录日志。
+            # bot 死亡但仍连接在服务器，不视为断线；
+            # 按 features.forward_death_messages 决定是否转化为文字注入聊天流。
+            username = str(raw.get("username", ""))
+            uuid_str = str(raw.get("uuid", "")) or "unknown"
+            killer = str(raw.get("killer", "") or "")
+            cause = str(raw.get("cause", "") or "")
             logger.warning(
-                f"Bot 死亡: {raw.get('username', '')} (uuid={raw.get('uuid', '') or 'unknown'})"
+                f"Bot 死亡: {username} (uuid={uuid_str})"
+                + (f" killer={killer}" if killer else "")
+                + (f" cause={cause}" if cause else "")
             )
-            return None
+            config = self._get_config()
+            if config and not config.features.forward_death_messages:
+                return None
+            return self._build_death_envelope(raw)
 
         if msg_type == INCOMING_TYPE_SELF_RESPAWNED:
             # 死亡后重生，状态从死亡恢复到正常在线；_bot_online 保持 True。
@@ -306,6 +377,85 @@ class MCAdapter(BaseAdapter):
         envelope = builder.build()
         envelope["raw_message"] = raw
         return envelope
+
+    def _build_death_envelope(self, raw: dict[str, Any]) -> MessageEnvelope:
+        """构造 bot 死亡事件信封（转化为文字注入聊天流）。
+
+        bridge 的 ``self_died`` 携带 ``username``/``uuid``/``timestamp`` 及
+        （若成功捕获）``killer``/``death_message``/``cause``。本方法将其转译为
+        中文文字信封，与 system_message 同流注入核心聊天上下文，使 AI 能感知
+        bot 死亡事件并据此回应。
+        """
+        text = self._format_death_text(raw)
+        builder = MessageBuilder()
+        builder.direction("incoming").platform(PLATFORM).message_id(
+            f"mc_death_{uuid.uuid4().hex}"
+        )
+        builder.timestamp_ms(int(raw.get("timestamp") or 0) or None)
+        builder.from_user(
+            user_id="system",
+            platform=PLATFORM,
+            nickname="系统消息",
+            role=UserRole.OTHER,
+        )
+        # 死亡事件同样归入服务器群聊流，便于 AI 在同一上下文中感知。
+        group_id, group_name = self._server_group_info()
+        if group_id:
+            builder.from_group(
+                group_id=group_id,
+                platform=PLATFORM,
+                name=group_name,
+            )
+        builder.seg("text", text)
+        builder.format_info(content_format=["text"], accept_format=["text"])
+        envelope = builder.build()
+        envelope["raw_message"] = raw
+        return envelope
+
+    @staticmethod
+    def _format_death_text(raw: dict[str, Any]) -> str:
+        """将 self_died payload 转译为中文死亡描述文字。
+
+        - 有 ``killer``（玩家/生物击杀）：格式化为 ``你被{killer}杀死了``
+        - 无 killer 但有 ``cause``：查 ``_DEATH_CAUSE_MESSAGES``，未命中兜底
+          ``你死亡了``
+        - 二者均无：兜底 ``你死亡了``
+        """
+        nickname = get_core_config().personality.nickname
+        killer = str(raw.get("killer", "") or "").strip()
+        if killer:
+            return f"你({nickname})被{killer}杀死了"
+        cause = str(raw.get("cause", "") or "").strip()
+        if cause and cause in _DEATH_CAUSE_MESSAGES:
+            text = _DEATH_CAUSE_MESSAGES[cause]
+            return text.replace("你",f"你({nickname})")
+        return f"你({nickname})死亡了"
+
+    async def _publish_bridge_event(self, msg_type: str, raw: dict[str, Any]) -> None:
+        """将 bridge 入站消息作为事件发布到全局事件总线。
+
+        每条入站消息（即一次"API 回传"）都按 ``EVENT_PREFIX + msg_type``
+        派发同名事件，事件参数包含原始 payload 与适配器签名等元信息，
+        供外部组件订阅响应。
+
+        事件参数 key 集合固定为 ``{"type", "raw", "adapter", "platform"}``，
+        订阅者若返回的参数 key 集合不一致，其修改会被事件总线丢弃（PASS），
+        但不影响后续订阅者或适配器自身处理流程。
+        """
+        event_name = f"{EVENT_PREFIX}{msg_type}"
+        params = {
+            "type": msg_type,
+            "raw": raw,
+            "adapter": self.get_signature() or self.adapter_name,
+            "platform": self.platform,
+        }
+        try:
+            await get_event_bus().publish(event_name, params)
+        except Exception as e:
+            logger.error(
+                f"发布事件 '{event_name}' 失败: {e}",
+                exc_info=e,
+            )
 
     # ------------------------------------------------------------------
     # 出站：MessageEnvelope -> bridge
