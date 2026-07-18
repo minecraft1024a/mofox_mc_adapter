@@ -1,0 +1,522 @@
+"""MC Adapter - Minecraft 平台适配器。
+
+适配器作为 WebSocket 客户端连接到 Node.js bridge 进程，负责：
+1. 入站：将 bridge 推送的 JSON 消息（chat/whisper/system_message）转换为
+   mofox-wire 的 MessageEnvelope，并交给 core_sink。
+2. 出站（普通聊天）：将核心下发的 MessageEnvelope 中的文本段转换为 bridge 的
+   send_chat 指令，通过 WebSocket 发回 bridge。
+3. 出站（适配器命令）：识别核心下发的 adapter_command 段，转发为 bridge RPC
+   调用，等待 bridge rpc_response 后构造 adapter_response 信封回送核心。
+   这条路径与 AdapterManager.send_adapter_command 对接，供 MCBridgeService
+   或其他插件通过 adapter_api.send_adapter_command 调用。
+
+v1 仅支持纯文本聊天；后续可通过在 bridge HANDLERS 中新增方法 + 在本适配器
+的 _handle_adapter_command 中登记 action 派发，扩展更多能力（移动/交互等），
+无需改动协议层。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from typing import TYPE_CHECKING, Any, cast
+
+import orjson
+from mofox_wire import (
+    CoreSink,
+    MessageBuilder,
+    MessageEnvelope,
+    WebSocketAdapterOptions,
+)
+from mofox_wire.types import UserRole
+
+from src.app.plugin_system.api.log_api import get_logger
+from src.core.components.base import BaseAdapter
+
+from .config import MCAdapterConfig
+from .protocol import (
+    INCOMING_TYPE_CHAT,
+    INCOMING_TYPE_ERROR,
+    INCOMING_TYPE_RPC_RESPONSE,
+    INCOMING_TYPE_SELF_CONNECTED,
+    INCOMING_TYPE_SELF_DISCONNECTED,
+    INCOMING_TYPE_SYSTEM_MESSAGE,
+    INCOMING_TYPE_WHISPER,
+    OUTGOING_TYPE_SEND_CHAT,
+)
+
+if TYPE_CHECKING:
+    from .plugin import MCAdapterPlugin
+
+logger = get_logger("mc_adapter")
+
+#: 平台标识，用于 MessageEnvelope.message_info.platform 与核心路由
+PLATFORM = "minecraft"
+
+#: adapter_command 段的 type 标识（由 AdapterManager.send_adapter_command 构造）
+SEG_TYPE_ADAPTER_COMMAND = "adapter_command"
+#: adapter_response 段的 type 标识（适配器回送给核心，由 message receiver 解析）
+SEG_TYPE_ADAPTER_RESPONSE = "adapter_response"
+
+
+class MCAdapter(BaseAdapter):
+    """Minecraft 平台适配器。
+
+    通过 WebSocket 连接 mineflayer bridge，将 MC 聊天事件桥接进 Neo-MoFox 核心，
+    并支持通过 adapter_command 通道调用 bridge 暴露的 RPC 方法。
+    """
+
+    adapter_name = "mc_adapter"
+    adapter_version = "1.0.0"
+    adapter_author = "MoFox Team"
+    adapter_description = "基于 mineflayer bridge 的 Minecraft 平台适配器"
+    platform = PLATFORM
+
+    run_in_subprocess = False
+
+    def __init__(
+        self,
+        core_sink: CoreSink,
+        plugin: "MCAdapterPlugin | None" = None,
+        **kwargs: Any,
+    ) -> None:
+        """初始化 MC 适配器。
+
+        Args:
+            core_sink: 核心消息接收器。
+            plugin: 所属插件实例。
+            **kwargs: 透传给 BaseAdapter 的其他参数。
+        """
+        if plugin and plugin.config:
+            config = cast(MCAdapterConfig, plugin.config)
+            br = config.bridge
+            ws_url = f"ws://{br.host}:{br.port}{br.path}"
+            headers: dict[str, str] | None = None
+            if br.secret:
+                headers = {"Authorization": f"Bearer {br.secret}"}
+            transport = WebSocketAdapterOptions(
+                mode="client",
+                url=ws_url,
+                headers=headers,
+                reconnect_interval=br.reconnect_interval,
+            )
+        else:
+            transport = WebSocketAdapterOptions(
+                mode="client",
+                url="ws://127.0.0.1:8097/mc",
+            )
+
+        super().__init__(core_sink, plugin=plugin, transport=transport, **kwargs)
+
+        # bridge RPC 响应池：rpc id -> Future。
+        # 仅在 adapter_command 处理路径内部使用，外部调用应走
+        # adapter_api.send_adapter_command 或 MCBridgeService。
+        self._rpc_pool: dict[str, asyncio.Future[Any]] = {}
+        self._rpc_default_timeout: float = 30.0
+        if plugin and plugin.config:
+            self._rpc_default_timeout = cast(MCAdapterConfig, plugin.config).bridge.rpc_timeout
+
+        # Bot 在线状态缓存（由 self_connected/self_disconnected 维护）
+        self._bot_online: bool = False
+        self._bot_uuid: str = ""
+
+    # ------------------------------------------------------------------
+    # 生命周期
+    # ------------------------------------------------------------------
+
+    async def on_adapter_loaded(self) -> None:
+        """适配器加载完成。"""
+        if not self.plugin or not self.plugin.config:
+            raise RuntimeError("MC 适配器启动失败：缺少插件配置")
+        config = cast(MCAdapterConfig, self.plugin.config)
+        if not config.bot.username.strip():
+            raise ValueError("配置项 bot.username 无效：必须为非空字符串")
+        logger.info(
+            f"MC 适配器正在启动，目标 bridge: {config.bridge.host}:{config.bridge.port}"
+        )
+
+    async def on_adapter_unloaded(self) -> None:
+        """适配器卸载，清理 RPC 响应池。"""
+        logger.info("MC 适配器正在关闭...")
+        for future in self._rpc_pool.values():
+            if not future.done():
+                future.cancel()
+        self._rpc_pool.clear()
+        self._bot_online = False
+        logger.info("MC 适配器已关闭")
+
+    # ------------------------------------------------------------------
+    # 入站：bridge JSON -> MessageEnvelope
+    # ------------------------------------------------------------------
+
+    async def from_platform_message(self, raw: Any) -> MessageEnvelope | None:  # type: ignore[override]
+        """将 bridge 推送的 JSON 消息转换为 MessageEnvelope。
+
+        Args:
+            raw: bridge 推送的 JSON 字典。
+
+        Returns:
+            MessageEnvelope | None：可识别的聊天/系统消息返回信封；
+            生命周期事件与 RPC 响应返回 None（已在内部处理）。
+        """
+        if not isinstance(raw, dict):
+            logger.warning(f"收到非 dict 消息: {raw!r}")
+            return None
+
+        msg_type = raw.get("type")
+
+        # RPC 响应：匹配响应池中的 Future
+        if msg_type == INCOMING_TYPE_RPC_RESPONSE:
+            self._resolve_rpc(raw)
+            return None
+
+        # 生命周期事件：维护在线状态，不注入聊天流
+        if msg_type == INCOMING_TYPE_SELF_CONNECTED:
+            self._bot_online = True
+            self._bot_uuid = str(raw.get("uuid", ""))
+            logger.info(
+                f"Bot 已加入游戏: {raw.get('username', '')} (uuid={self._bot_uuid or 'unknown'})"
+            )
+            return None
+
+        if msg_type == INCOMING_TYPE_SELF_DISCONNECTED:
+            self._bot_online = False
+            logger.warning(f"Bot 已断开: {raw.get('reason', 'unknown')}")
+            return None
+
+        if msg_type == INCOMING_TYPE_ERROR:
+            logger.error(
+                f"Bridge 错误: code={raw.get('code', '')} message={raw.get('message', '')}"
+            )
+            return None
+
+        if msg_type == INCOMING_TYPE_CHAT:
+            return self._build_chat_envelope(raw, whisper=False)
+
+        if msg_type == INCOMING_TYPE_WHISPER:
+            config = self._get_config()
+            if config and not config.features.forward_whisper_as_chat:
+                logger.debug(f"私聊消息被配置忽略: {raw!r}")
+                return None
+            return self._build_chat_envelope(raw, whisper=True)
+
+        if msg_type == INCOMING_TYPE_SYSTEM_MESSAGE:
+            config = self._get_config()
+            if config and not config.features.forward_system_messages:
+                return None
+            return self._build_system_envelope(raw)
+
+        logger.warning(f"未知 bridge 消息类型: {msg_type}")
+        return None
+
+    def _build_chat_envelope(self, raw: dict[str, Any], *, whisper: bool) -> MessageEnvelope:
+        """构造聊天/私聊消息信封。"""
+        if whisper:
+            username = str(raw.get("from", ""))
+            message = str(raw.get("message", ""))
+        else:
+            username = str(raw.get("username", ""))
+            message = str(raw.get("message", ""))
+        uuid_str = str(raw.get("uuid", "")) or username
+        timestamp_ms = int(raw.get("timestamp") or 0) or None
+
+        builder = MessageBuilder()
+        builder.direction("incoming").platform(PLATFORM).message_id(
+            f"mc_{uuid.uuid4().hex}"
+        )
+        if timestamp_ms:
+            builder.timestamp_ms(timestamp_ms)
+        else:
+            builder.timestamp_ms()
+        builder.from_user(
+            user_id=uuid_str,
+            platform=PLATFORM,
+            nickname=username,
+            role=UserRole.MEMBER,
+        )
+        prefix = "[私聊] " if whisper else ""
+        builder.seg("text", f"{prefix}{message}")
+        builder.format_info(content_format=["text"], accept_format=["text"])
+        envelope = builder.build()
+        envelope["raw_message"] = raw
+        return envelope
+
+    def _build_system_envelope(self, raw: dict[str, Any]) -> MessageEnvelope:
+        """构造系统消息信封（玩家加入/离开等）。"""
+        message = str(raw.get("message", ""))
+        builder = MessageBuilder()
+        builder.direction("incoming").platform(PLATFORM).message_id(
+            f"mc_sys_{uuid.uuid4().hex}"
+        )
+        builder.timestamp_ms(int(raw.get("timestamp") or 0) or None)
+        builder.from_user(
+            user_id="system",
+            platform=PLATFORM,
+            nickname="系统消息",
+            role=UserRole.OTHER,
+        )
+        builder.seg("text", message)
+        builder.format_info(content_format=["text"], accept_format=["text"])
+        envelope = builder.build()
+        envelope["raw_message"] = raw
+        return envelope
+
+    # ------------------------------------------------------------------
+    # 出站：MessageEnvelope -> bridge
+    # ------------------------------------------------------------------
+
+    async def _send_platform_message(self, envelope: MessageEnvelope) -> None:  # type: ignore[override]
+        """将核心下发的消息转译为 bridge 协议并发送。
+
+        分两条路径：
+        1. ``adapter_command`` 段：核心通过 AdapterManager.send_adapter_command
+           下发的 RPC 调用。转译为 bridge rpc 请求，等待响应后构造
+           ``adapter_response`` 信封回送核心。
+        2. 其他段（text/seglist）：普通聊天回复，提取文本后下发 send_chat。
+        """
+        segment = envelope.get("message_segment")
+        seg_type = segment.get("type") if isinstance(segment, dict) else None
+
+        if seg_type == SEG_TYPE_ADAPTER_COMMAND:
+            await self._handle_adapter_command(envelope, segment)  # type: ignore[arg-type]
+            return
+
+        await self._send_chat_envelope(envelope)
+
+    async def _send_chat_envelope(self, envelope: MessageEnvelope) -> None:
+        """普通聊天出站：从 envelope 提取文本并通过 send_chat 下发。
+
+        v1 仅支持纯文本：从 message_segment 中提取所有 text 段拼接后下发。
+        后续若需支持富格式（图片/命令），可在此分支处理。
+        """
+        text = self._extract_text(envelope)
+        if not text:
+            logger.warning("MC 适配器暂不支持非文本消息，跳过发送")
+            return
+
+        if not self._ws:
+            logger.warning("WebSocket 未连接，无法发送消息")
+            return
+
+        payload = orjson.dumps(
+            {"type": OUTGOING_TYPE_SEND_CHAT, "message": text}
+        ).decode()
+        try:
+            await self._ws.send(payload)
+            logger.debug(f"已发送聊天到 bridge: {text[:200]}")
+        except Exception as e:
+            logger.error(f"发送聊天到 bridge 失败: {e}")
+
+    async def _handle_adapter_command(
+        self,
+        envelope: MessageEnvelope,
+        segment: dict[str, Any],
+    ) -> None:
+        """处理核心下发的 adapter_command 段。
+
+        将 ``action`` / ``params`` 转译为 bridge rpc 调用，等待响应后
+        构造 ``adapter_response`` 信封通过 core_sink 回送核心。
+        核心的 message receiver 会按 request_id 派发给等待中的
+        AdapterManager.send_adapter_command 调用方。
+
+        响应字典遵循 AdapterManager 文档约定：
+        - 成功: ``{"status": "ok", "data": ..., "message": ""}``
+        - 失败: ``{"status": "failed", "message": err}``
+        - 错误: ``{"status": "error", "message": err}``
+        """
+        raw_data = segment.get("data")
+        seg_data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+        request_id = str(seg_data.get("request_id") or "")
+        action = str(seg_data.get("action") or "")
+        params = seg_data.get("params") or {}
+        timeout = float(seg_data.get("timeout") or self._rpc_default_timeout)
+
+        if not request_id:
+            logger.error("adapter_command 缺少 request_id，无法回送响应")
+            return
+        if not action:
+            await self._send_adapter_response(request_id, {
+                "status": "failed",
+                "message": "adapter_command 缺少 action 参数",
+                "data": None,
+            })
+            return
+
+        try:
+            result = await self._call_bridge_rpc(action, params, timeout=timeout)
+            await self._send_adapter_response(request_id, {
+                "status": "ok",
+                "data": result,
+                "message": "",
+            })
+        except asyncio.TimeoutError:
+            logger.error(f"adapter_command 超时: action={action} request_id={request_id}")
+            await self._send_adapter_response(request_id, {
+                "status": "error",
+                "message": f"bridge rpc 超时（{timeout}s）: action={action}",
+                "data": None,
+            })
+        except Exception as e:
+            logger.error(
+                f"adapter_command 执行失败: action={action} request_id={request_id} err={e}"
+            )
+            await self._send_adapter_response(request_id, {
+                "status": "error",
+                "message": f"bridge rpc 失败: {e}",
+                "data": None,
+            })
+
+    async def _send_adapter_response(self, request_id: str, response: dict[str, Any]) -> None:
+        """构造 adapter_response 信封并推回核心。
+
+        核心的 MessageReceiver 检测到 ``adapter_response`` 段后会调用
+        ``_set_adapter_response`` 解除 ``AdapterManager.send_adapter_command``
+        调用方的 Future 等待。
+        """
+        if not self.core_sink:
+            logger.warning("core_sink 不可用，无法回送 adapter_response")
+            return
+        response_envelope: MessageEnvelope = {
+            "direction": "incoming",  # type: ignore[typeddict-item]
+            "message_info": {
+                "message_id": request_id,
+                "platform": self.platform,
+                "time": 0,
+            },
+            "message_segment": {  # type: ignore[typeddict-item]
+                "type": SEG_TYPE_ADAPTER_RESPONSE,
+                "data": {
+                    "request_id": request_id,
+                    "response": response,
+                },
+            },
+        }
+        try:
+            await self.core_sink.send(response_envelope)
+        except Exception as e:
+            logger.error(f"回送 adapter_response 失败: {e}")
+
+    @staticmethod
+    def _extract_text(envelope: MessageEnvelope) -> str:
+        """从 envelope.message_segment 中提取纯文本。"""
+        segment = envelope.get("message_segment")
+        if segment is None:
+            return ""
+        if isinstance(segment, list):
+            parts: list[str] = []
+            for seg in segment:
+                if isinstance(seg, dict) and seg.get("type") == "text":
+                    data = seg.get("data", "")
+                    if isinstance(data, str):
+                        parts.append(data)
+            return "".join(parts)
+        if isinstance(segment, dict):
+            if segment.get("type") == "text":
+                data = segment.get("data", "")
+                if isinstance(data, str):
+                    return data
+        return ""
+
+    # ------------------------------------------------------------------
+    # bridge RPC（内部）：供 adapter_command 路径调用
+    # ------------------------------------------------------------------
+
+    async def _call_bridge_rpc(
+        self,
+        method: str,
+        args: dict[str, Any] | None = None,
+        timeout: float | None = None,
+    ) -> Any:
+        """调用 bridge 暴露的 RPC 方法并等待响应。
+
+        内部使用：通过 adapter_command 段触发。外部插件应使用
+        ``adapter_api.send_adapter_command`` 或 ``MCBridgeService``。
+
+        Args:
+            method: RPC 方法名（如 ping/get_status/send_chat）。
+            args: 调用参数。
+            timeout: 超时时间（秒），留空则使用配置默认值。
+
+        Returns:
+            bridge 返回的 result 字段。
+
+        Raises:
+            RuntimeError: WebSocket 未连接。
+            asyncio.TimeoutError: 超时未收到响应。
+            Exception: bridge 返回 success=false 时携带 error.message。
+        """
+        if not self._ws:
+            raise RuntimeError("WebSocket 未连接，无法调用 bridge RPC")
+
+        rpc_id = uuid.uuid4().hex
+        future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        self._rpc_pool[rpc_id] = future
+
+        payload = orjson.dumps(
+            {
+                "type": "rpc",
+                "id": rpc_id,
+                "method": method,
+                "args": args or {},
+            }
+        ).decode()
+
+        wait_timeout = timeout if timeout is not None else self._rpc_default_timeout
+        try:
+            await asyncio.wait_for(self._ws.send(payload), timeout=wait_timeout)
+            response = await asyncio.wait_for(future, timeout=wait_timeout)
+            return response
+        except asyncio.TimeoutError:
+            logger.error(f"RPC 调用超时: method={method} id={rpc_id}")
+            raise
+        finally:
+            self._rpc_pool.pop(rpc_id, None)
+
+    def _resolve_rpc(self, raw: dict[str, Any]) -> None:
+        """将 bridge 的 rpc_response 派发给等待中的 Future。"""
+        rpc_id = str(raw.get("id", ""))
+        if not rpc_id or rpc_id not in self._rpc_pool:
+            logger.warning(f"收到未匹配的 rpc_response: id={rpc_id}")
+            return
+        future = self._rpc_pool[rpc_id]
+        if future.done():
+            return
+        success = bool(raw.get("success", False))
+        if success:
+            future.set_result(raw.get("result"))
+        else:
+            err = raw.get("error") or {}
+            future.set_exception(
+                RuntimeError(
+                    f"bridge rpc 失败: code={err.get('code', 'unknown')} "
+                    f"message={err.get('message', '')}"
+                )
+            )
+
+    def is_bot_online(self) -> bool:
+        """Bot 是否已加入游戏（用于 health_check 与状态查询）。"""
+        return self._bot_online
+
+    # ------------------------------------------------------------------
+    # 工具方法
+    # ------------------------------------------------------------------
+
+    def _get_config(self) -> MCAdapterConfig | None:
+        """获取插件配置实例。"""
+        if not self.plugin or not self.plugin.config:
+            return None
+        return cast(MCAdapterConfig, self.plugin.config)
+
+    async def get_bot_info(self) -> dict[str, Any]:  # type: ignore[override]
+        """获取 Bot 信息。"""
+        config = self._get_config()
+        username = config.bot.username if config else "MCBot"
+        return {
+            "bot_id": username,
+            "bot_name": config.bot.nickname if config else username,
+            "platform": self.platform,
+        }
+
+    async def health_check(self) -> bool:  # type: ignore[override]
+        """健康检查：WebSocket 连接存活且 bot 在线。"""
+        return self.is_connected() and self._bot_online

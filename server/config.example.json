@@ -1,0 +1,21 @@
+{
+  "minecraft": {
+    "host": "localhost",
+    "port": 25565,
+    "username": "MoFox_Bot",
+    "auth": "offline",
+    "version": false,
+    "hideErrors": false
+  },
+  "bridge": {
+    "host": "127.0.0.1",
+    "port": 8097,
+    "secret": "",
+    "path": "/mc"
+  },
+  "reconnect": {
+    "enabled": true,
+    "interval": 5000,
+    "max_attempts": 0
+  }
+}

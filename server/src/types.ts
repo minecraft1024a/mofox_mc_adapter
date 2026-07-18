@@ -1,0 +1,137 @@
+/**
+ * Bridge 协议类型定义。
+ *
+ * 协议基于 JSON 文本帧，由 Bridge（Node.js + mineflayer）与 Python 适配器之间交换。
+ * 入站（Python -> Bridge）与出站（Bridge -> Python）消息共用本文件中的类型。
+ */
+
+/** Bridge -> Python 出站消息。 */
+export type BridgeOutgoing =
+  | SelfConnectedPayload
+  | SelfDisconnectedPayload
+  | ChatPayload
+  | WhisperPayload
+  | SystemMessagePayload
+  | ErrorPayload
+  | RpcResponsePayload;
+
+/** Python -> Bridge 入站消息。 */
+export type BridgeIncoming =
+  | SendChatPayload
+  | RpcRequestPayload;
+
+/** Bot 成功加入游戏（spawn 事件）。 */
+export interface SelfConnectedPayload {
+  type: 'self_connected';
+  username: string;
+  uuid: string;
+  host: string;
+  port: number;
+  timestamp: number;
+}
+
+/** Bot 断开（end 事件）。 */
+export interface SelfDisconnectedPayload {
+  type: 'self_disconnected';
+  reason: string;
+  timestamp: number;
+}
+
+/** 玩家公共聊天。 */
+export interface ChatPayload {
+  type: 'chat';
+  username: string;
+  uuid: string;
+  message: string;
+  timestamp: number;
+}
+
+/** 玩家私聊（whisper）给 Bot。 */
+export interface WhisperPayload {
+  type: 'whisper';
+  from: string;
+  to: string;
+  uuid: string;
+  message: string;
+  timestamp: number;
+}
+
+/** 系统消息（玩家加入/离开等）。 */
+export interface SystemMessagePayload {
+  type: 'system_message';
+  message: string;
+  raw_kind?: string;
+  raw?: Record<string, unknown>;
+  timestamp: number;
+}
+
+/** Bridge 级错误。 */
+export interface ErrorPayload {
+  type: 'error';
+  code: string;
+  message: string;
+  timestamp?: number;
+  loggedIn?: boolean;
+}
+
+/** RPC 响应。 */
+export interface RpcResponsePayload {
+  type: 'rpc_response';
+  id: string;
+  success: boolean;
+  result?: unknown;
+  error?: { code: string; message: string };
+}
+
+/** Python 下发：发送公共聊天。 */
+export interface SendChatPayload {
+  type: 'send_chat';
+  message: string;
+}
+
+/** Python 下发：调用 Bridge 暴露的 RPC 方法（为未来工具调用预留）。 */
+export interface RpcRequestPayload {
+  type: 'rpc';
+  id: string;
+  method: string;
+  args?: Record<string, unknown>;
+}
+
+/** MCBot 对外暴露的状态快照。 */
+export interface BotStatus {
+  online: boolean;
+  username: string;
+  host: string;
+  port: number;
+  uuid?: string;
+  health?: number | null;
+  food?: number | null;
+  saturation?: number | null;
+  level?: number | null;
+  position?: { x: number; y: number; z: number } | null;
+  dimension?: unknown;
+  game_mode?: string | null;
+}
+
+/** 配置文件结构。 */
+export interface BridgeConfig {
+  minecraft: {
+    host: string;
+    port: number;
+    username: string;
+    auth: 'offline' | 'microsoft';
+    version: string | false;
+    hideErrors: boolean;
+  };
+  bridge: {
+    host: string;
+    port: number;
+    secret: string;
+    path: string;
+  };
+  reconnect: {
+    enabled: boolean;
+    interval: number;
+    max_attempts: number;
+  };
+}
