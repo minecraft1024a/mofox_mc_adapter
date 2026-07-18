@@ -39,7 +39,9 @@ from .protocol import (
     INCOMING_TYPE_ERROR,
     INCOMING_TYPE_RPC_RESPONSE,
     INCOMING_TYPE_SELF_CONNECTED,
+    INCOMING_TYPE_SELF_DIED,
     INCOMING_TYPE_SELF_DISCONNECTED,
+    INCOMING_TYPE_SELF_RESPAWNED,
     INCOMING_TYPE_SYSTEM_MESSAGE,
     INCOMING_TYPE_WHISPER,
     OUTGOING_TYPE_SEND_CHAT,
@@ -119,6 +121,10 @@ class MCAdapter(BaseAdapter):
         # Bot 在线状态缓存（由 self_connected/self_disconnected 维护）
         self._bot_online: bool = False
         self._bot_uuid: str = ""
+        # MC 服务器地址缓存（由 self_connected 维护），
+        # 用于将公共聊天标记为群聊消息（服务器即"群"）。
+        self._server_host: str = ""
+        self._server_port: int = 0
 
     # ------------------------------------------------------------------
     # 生命周期
@@ -174,6 +180,10 @@ class MCAdapter(BaseAdapter):
         if msg_type == INCOMING_TYPE_SELF_CONNECTED:
             self._bot_online = True
             self._bot_uuid = str(raw.get("uuid", ""))
+            self._server_host = str(raw.get("host", "")) or self._server_host
+            port_raw = raw.get("port")
+            if isinstance(port_raw, int) and port_raw > 0:
+                self._server_port = port_raw
             logger.info(
                 f"Bot 已加入游戏: {raw.get('username', '')} (uuid={self._bot_uuid or 'unknown'})"
             )
@@ -182,6 +192,20 @@ class MCAdapter(BaseAdapter):
         if msg_type == INCOMING_TYPE_SELF_DISCONNECTED:
             self._bot_online = False
             logger.warning(f"Bot 已断开: {raw.get('reason', 'unknown')}")
+            return None
+
+        if msg_type == INCOMING_TYPE_SELF_DIED:
+            # bot 死亡但仍连接在服务器，不视为断线；仅记录日志。
+            logger.warning(
+                f"Bot 死亡: {raw.get('username', '')} (uuid={raw.get('uuid', '') or 'unknown'})"
+            )
+            return None
+
+        if msg_type == INCOMING_TYPE_SELF_RESPAWNED:
+            # 死亡后重生，状态从死亡恢复到正常在线；_bot_online 保持 True。
+            logger.info(
+                f"Bot 已重生: {raw.get('username', '')} (uuid={raw.get('uuid', '') or 'unknown'})"
+            )
             return None
 
         if msg_type == INCOMING_TYPE_ERROR:
@@ -210,7 +234,12 @@ class MCAdapter(BaseAdapter):
         return None
 
     def _build_chat_envelope(self, raw: dict[str, Any], *, whisper: bool) -> MessageEnvelope:
-        """构造聊天/私聊消息信封。"""
+        """构造聊天/私聊消息信封。
+
+        无论公共聊天还是私聊（whisper）都归入同一群聊流：MC 服务器即"群"，
+        所有消息都标记 group_info。whisper 仅以 ``[私聊] `` 文本前缀作区分，
+        便于核心/插件在统一聊天流中识别来源。
+        """
         if whisper:
             username = str(raw.get("from", ""))
             message = str(raw.get("message", ""))
@@ -234,6 +263,15 @@ class MCAdapter(BaseAdapter):
             nickname=username,
             role=UserRole.MEMBER,
         )
+        # 所有聊天（含 whisper）统一归入服务器群聊流；
+        # group_id 取 self_connected 时缓存的 MC 服务器地址。
+        group_id, group_name = self._server_group_info()
+        if group_id:
+            builder.from_group(
+                group_id=group_id,
+                platform=PLATFORM,
+                name=group_name,
+            )
         prefix = "[私聊] " if whisper else ""
         builder.seg("text", f"{prefix}{message}")
         builder.format_info(content_format=["text"], accept_format=["text"])
@@ -255,6 +293,14 @@ class MCAdapter(BaseAdapter):
             nickname="系统消息",
             role=UserRole.OTHER,
         )
+        # 系统消息同样归入服务器群聊流，与聊天/私聊统一上下文。
+        group_id, group_name = self._server_group_info()
+        if group_id:
+            builder.from_group(
+                group_id=group_id,
+                platform=PLATFORM,
+                name=group_name,
+            )
         builder.seg("text", message)
         builder.format_info(content_format=["text"], accept_format=["text"])
         envelope = builder.build()
@@ -506,6 +552,20 @@ class MCAdapter(BaseAdapter):
         if not self.plugin or not self.plugin.config:
             return None
         return cast(MCAdapterConfig, self.plugin.config)
+
+    def _server_group_info(self) -> tuple[str, str]:
+        """返回 MC 服务器对应的群聊标识。
+
+        将整服视作一个"群"：group_id 形如 ``mc_<host>_<port>``，
+        group_name 形如 ``<host>:<port>``。若 self_connected 尚未提供
+        服务器地址，则返回空串以提示调用方不要设置 group_info。
+        """
+        if not self._server_host:
+            return "", ""
+        port = self._server_port or 25565
+        group_id = f"mc_{self._server_host}_{port}"
+        group_name = f"{self._server_host}:{port}"
+        return group_id, group_name
 
     async def get_bot_info(self) -> dict[str, Any]:  # type: ignore[override]
         """获取 Bot 信息。"""

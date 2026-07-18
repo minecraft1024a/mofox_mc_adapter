@@ -5,8 +5,8 @@
 
 协议类型层级：
 - 出站（Python -> Bridge）：SendChat / RpcRequest
-- 入站（Bridge -> Python）：SelfConnected / SelfDisconnected / Chat /
-  Whisper / SystemMessage / Error / RpcResponse
+- 入站（Bridge -> Python）：SelfConnected / SelfDisconnected / SelfDied /
+  SelfRespawned / Chat / Whisper / SystemMessage / Error / RpcResponse
 
 新增字段或消息类型时，优先在常量与 TypedDict 中同步更新，
 避免散落在适配器代码中。
@@ -26,6 +26,8 @@ OUTGOING_TYPE_RPC = "rpc"
 
 INCOMING_TYPE_SELF_CONNECTED = "self_connected"
 INCOMING_TYPE_SELF_DISCONNECTED = "self_disconnected"
+INCOMING_TYPE_SELF_DIED = "self_died"
+INCOMING_TYPE_SELF_RESPAWNED = "self_respawned"
 INCOMING_TYPE_CHAT = "chat"
 INCOMING_TYPE_WHISPER = "whisper"
 INCOMING_TYPE_SYSTEM_MESSAGE = "system_message"
@@ -68,6 +70,32 @@ class SelfDisconnectedPayload(TypedDict, total=False):
 
     type: Required[str]
     reason: Required[str]
+    timestamp: NotRequired[int]
+
+
+class SelfDiedPayload(TypedDict, total=False):
+    """Bridge -> Python：bot 死亡。
+
+    bot 仍连接在 MC 服务器，只是处于死亡状态，等待重生或处于死亡屏幕。
+    不应将此事件视为断线。
+    """
+
+    type: Required[str]
+    username: Required[str]
+    uuid: Required[str]
+    timestamp: NotRequired[int]
+
+
+class SelfRespawnedPayload(TypedDict, total=False):
+    """Bridge -> Python：bot 死亡后重生。
+
+    mineflayer 的 spawn 事件在首次加入与重生时都会触发；
+    bridge 区分两者，重生走此 payload 而非 self_connected。
+    """
+
+    type: Required[str]
+    username: Required[str]
+    uuid: Required[str]
     timestamp: NotRequired[int]
 
 

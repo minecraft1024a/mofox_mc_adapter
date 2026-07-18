@@ -9,6 +9,8 @@
 export type BridgeOutgoing =
   | SelfConnectedPayload
   | SelfDisconnectedPayload
+  | SelfDiedPayload
+  | SelfRespawnedPayload
   | ChatPayload
   | WhisperPayload
   | SystemMessagePayload
@@ -34,6 +36,22 @@ export interface SelfConnectedPayload {
 export interface SelfDisconnectedPayload {
   type: 'self_disconnected';
   reason: string;
+  timestamp: number;
+}
+
+/** Bot 死亡（mineflayer death 事件）。bot 仍连接在服务器，只是处于死亡状态。 */
+export interface SelfDiedPayload {
+  type: 'self_died';
+  username: string;
+  uuid: string;
+  timestamp: number;
+}
+
+/** Bot 死亡后重生（spawn 事件在 hasSpawned=true 时触发）。 */
+export interface SelfRespawnedPayload {
+  type: 'self_respawned';
+  username: string;
+  uuid: string;
   timestamp: number;
 }
 

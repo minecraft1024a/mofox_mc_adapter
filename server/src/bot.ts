@@ -11,6 +11,16 @@ export interface MCBotEvents {
     timestamp: number;
   }) => void;
   self_disconnected: (payload: { reason: string; timestamp: number }) => void;
+  self_died: (payload: {
+    username: string;
+    uuid: string;
+    timestamp: number;
+  }) => void;
+  self_respawned: (payload: {
+    username: string;
+    uuid: string;
+    timestamp: number;
+  }) => void;
   chat: (payload: {
     username: string;
     uuid: string;
@@ -52,6 +62,9 @@ export default class MCBot extends EventEmitter {
   private reconnectAttempts = 0;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private readonly reconnectConfig: BridgeConfig['reconnect'];
+  // 区分首次加入游戏与死亡重生：mineflayer 的 spawn 事件在两种情况下都会触发。
+  // true 表示已发出过 self_connected，后续 spawn 视为 respawn。
+  private hasSpawned = false;
 
   constructor(options: BridgeConfig) {
     super();
@@ -103,6 +116,7 @@ export default class MCBot extends EventEmitter {
   async connect(): Promise<void> {
     this.intentionalQuit = false;
     this.reconnectAttempts = 0;
+    this.hasSpawned = false;
     await this.spawnBot();
   }
 
@@ -138,8 +152,28 @@ export default class MCBot extends EventEmitter {
         port: this.options.minecraft.port,
         timestamp: Date.now(),
       };
-      console.log(`[bot] 已加入游戏: ${payload.username} (${payload.uuid || 'no uuid'})`);
-      this.emit('self_connected', payload);
+      if (!this.hasSpawned) {
+        // 首次加入游戏：发出 self_connected。
+        this.hasSpawned = true;
+        console.log(`[bot] 已加入游戏: ${payload.username} (${payload.uuid || 'no uuid'})`);
+        this.emit('self_connected', payload);
+      } else {
+        // 死亡后重生：mineflayer 的 spawn 事件会再次触发，
+        // 但此时并非真正"加入游戏"，避免误导适配器。
+        console.log(`[bot] 已重生: ${payload.username} (${payload.uuid || 'no uuid'})`);
+        this.emit('self_respawned', {
+          username: payload.username,
+          uuid: payload.uuid,
+          timestamp: payload.timestamp,
+        });
+      }
+    });
+
+    bot.on('death', () => {
+      const username = this.username();
+      const uuid = this.uuid();
+      console.log(`[bot] 死亡: ${username} (${uuid || 'no uuid'})`);
+      this.emit('self_died', { username, uuid, timestamp: Date.now() });
     });
 
     bot.on('chat', (username: string, message: string) => {
@@ -196,6 +230,7 @@ export default class MCBot extends EventEmitter {
     bot.on('end', () => {
       console.log('[bot] 连接结束');
       this.bot = null;
+      this.hasSpawned = false;
       this.emit('self_disconnected', { reason: 'end', timestamp: Date.now() });
       if (!this.intentionalQuit && this.reconnectConfig.enabled) {
         this.scheduleReconnect();
@@ -247,6 +282,7 @@ export default class MCBot extends EventEmitter {
 
   async quit(reason = 'disconnect'): Promise<void> {
     this.intentionalQuit = true;
+    this.hasSpawned = false;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

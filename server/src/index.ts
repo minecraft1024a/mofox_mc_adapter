@@ -75,6 +75,8 @@ async function main(): Promise<void> {
 
   bot.on('self_connected', (data) => ws.broadcast({ type: 'self_connected', ...data }));
   bot.on('self_disconnected', (data) => ws.broadcast({ type: 'self_disconnected', ...data }));
+  bot.on('self_died', (data) => ws.broadcast({ type: 'self_died', ...data }));
+  bot.on('self_respawned', (data) => ws.broadcast({ type: 'self_respawned', ...data }));
   bot.on('chat', (data) => ws.broadcast({ type: 'chat', ...data }));
   bot.on('whisper', (data) => ws.broadcast({ type: 'whisper', ...data }));
   bot.on('system_message', (data) => ws.broadcast({ type: 'system_message', ...data }));
