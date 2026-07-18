@@ -138,3 +138,44 @@ class MCBridgeService(BaseService):
             timeout=timeout,
         )
 
+    async def follow_player(
+        self,
+        args: dict[str, Any] | None = None,
+        timeout: float = 20.0,
+    ) -> dict[str, Any]:
+        """控制 bot 跟随指定玩家。
+
+        调用 bridge 端 ``follow_player`` RPC（由 ``server/src/tools/follow_player.ts``
+        实现，底层为 mineflayer-pathfinder 的 ``GoalFollow`` 动态目标）。
+
+        bridge 端 RPC 总是注册，本方法直接转发调用，不受 ``tools`` 配置开关
+        影响——开关仅控制是否以 BaseTool 形式暴露给 LLM（见
+        ``tools/follow_player.py``）。
+
+        Args:
+            args: 操作参数字典，结构为::
+
+                {"action": "start" | "stop" | "status",
+                 "username": str,  # action='start' 时必需
+                 "range":    int}  # action='start' 时可选，默认 1，范围 [1, 8]
+
+            timeout: 超时时间（秒），start 通常立即返回，留 20s 余量。
+
+        Returns:
+            AdapterManager 风格响应字典，``data`` 形如::
+
+                # start
+                {"following": true, "target": "<username>", "range": <n>}
+                # stop
+                {"following": false, "target": "<username|null>", "reason": "<str>"}
+                # status
+                {"following": <bool>, "target": "<username|null>",
+                 "range": <n>, "last_reason": "<str>", "updated_at": <ms>}
+        """
+        return await adapter_api.send_adapter_command(
+            _ADAPTER_SIGNATURE,
+            "follow_player",
+            args or {},
+            timeout=timeout,
+        )
+

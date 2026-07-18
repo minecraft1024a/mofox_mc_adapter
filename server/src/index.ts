@@ -1,6 +1,7 @@
 import MCBot from './bot.js';
 import BridgeWSServer from './ws_server.js';
 import { readConfig } from './config.js';
+import { TOOL_HANDLERS, type RpcHandler } from './tools/index.js';
 import type { BridgeConfig, RpcRequestPayload, BridgeOutgoing } from './types.js';
 import type { WebSocket } from 'ws';
 
@@ -15,13 +16,19 @@ import type { WebSocket } from 'ws';
  * RPC 拓展约定：
  * - Python 端发送 { type: "rpc", id, method, args } 调用 bridge 暴露的方法。
  * - bridge 通过 { type: "rpc_response", id, success, result|error } 返回结果。
- * - 新增 RPC 方法时，在 HANDLERS 表里登记 method 名与 async 实现即可，
- *   无需改动 ws_server / 适配器侧协议层。
+ * - 基础 RPC 方法直接登记在下方的 BASE_HANDLERS 表；工具层 RPC 处理器
+ *   统一由 ``src/tools/index.ts`` 的 TOOL_HANDLERS 提供，会被合并到
+ *   HANDLERS 中。工具层方法总是注册——是否对 LLM 可见由 Python 端
+ *   的 Tool 组件配置决定，bridge 不感知工具开关。
  */
 
-type RpcHandler = (bot: MCBot, args: Record<string, unknown>) => Promise<unknown>;
-
-const HANDLERS: Record<string, RpcHandler> = {
+/**
+ * 基础 RPC 方法（非工具类）。
+ *
+ * ping / get_status / send_chat 是 bridge 的"协议级"能力，不属于任何工具，
+ * 也不受工具开关影响。Python 端可随时调用，例如健康检查或适配器自检。
+ */
+const BASE_HANDLERS: Record<string, RpcHandler> = {
   ping: async (bot) => ({ pong: true, username: bot.username(), online: bot.isOnline() }),
   get_status: async (bot) => bot.getStatus(),
   send_chat: async (bot, args) => {
@@ -31,6 +38,14 @@ const HANDLERS: Record<string, RpcHandler> = {
     return { sent: true };
   },
 };
+
+/**
+ * 完整 RPC 方法表：基础方法 + 工具方法。
+ *
+ * 工具方法来自 ``src/tools/index.ts`` 的 TOOL_HANDLERS，bridge 总是注册
+ * 全部工具 RPC——工具启用/禁用的语义在 Python 端实现。
+ */
+const HANDLERS: Record<string, RpcHandler> = { ...BASE_HANDLERS, ...TOOL_HANDLERS };
 
 async function handleRpc(rpc: RpcRequestPayload, client: WebSocket | undefined, bot: MCBot): Promise<void> {
   const { id, method, args = {} } = rpc;

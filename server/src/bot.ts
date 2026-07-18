@@ -1,6 +1,34 @@
 import { EventEmitter } from 'node:events';
 import type { Bot, BotOptions } from 'mineflayer';
 import type { BridgeConfig, BotStatus } from './types.js';
+import type { Entity } from 'prismarine-entity';
+
+/**
+ * mineflayer-pathfinder 是否已注册到当前 bot。
+ *
+ * pathfinder 是 bot 级插件（通过 ``bot.loadPlugin`` 注册到原型上），
+ * 重复 loadPlugin 不会报错但会重复绑定事件。这里用一个静态标志确保
+ * 在整个进程生命周期内只 loadPlugin 一次。
+ */
+let pathfinderPluginLoaded = false;
+
+/**
+ * 跟随玩家的运行时状态。
+ *
+ * 跟随是一种"长任务"：调用一次 RPC 后，bot 会持续以 GoalFollow 跟随目标
+ * 玩家，直到目标离开可见范围、下线，或被 ``stop_follow`` / ``stop_pathfinding``
+ * 终止。状态对象记录当前目标与最后状态，供 stop / get_follow_state 查询。
+ */
+interface FollowState {
+  username: string;
+  range: number;
+  /** 是否处于活跃跟随中（已设置 GoalFollow 动态目标） */
+  active: boolean;
+  /** 最近一次停止原因（主动停止 / 目标丢失 / 目标下线） */
+  lastStopReason: string;
+  /** 最近一次更新时间戳（ms） */
+  updatedAt: number;
+}
 
 /**
  * MC 实体名（translate key）到中文显示名的映射。
@@ -143,6 +171,18 @@ export default class MCBot extends EventEmitter {
   // 超时窗口：death 事件后等待新死亡消息的最长时间，超时按无 killer 兜底。
   private static readonly DEATH_MESSAGE_TIMEOUT_MS = 2000;
 
+  // mineflayer-pathfinder 命名空间缓存：spawnBot 时动态 import 后挂载，
+  // 供 follow_player 等工具构造 Movements / GoalFollow 目标使用。
+  // 运行时类型来自 mineflayer-pathfinder 模块（CJS 经 default 兜底取值）；
+  // 这里用结构化类型保持松耦合。
+  private _pathfinderNs: {
+    Movements: new (bot: Bot) => unknown;
+    goals: { GoalFollow: new (entity: Entity, range: number) => unknown };
+  } | null = null;
+
+  // 跟随玩家状态：null 表示当前未跟随；非 null 时记录目标用户名与活跃标志。
+  private _followState: FollowState | null = null;
+
   constructor(options: BridgeConfig) {
     super();
     this.options = options;
@@ -199,6 +239,34 @@ export default class MCBot extends EventEmitter {
 
   private async spawnBot(): Promise<void> {
     const mineflayer = (await import('mineflayer')).default;
+    // 动态 import pathfinder：避免在顶层 import 强制依赖（pathfinder 仅在
+    // follow_player 等工具需要时才有意义；若未来移除相关工具，可不动顶层）。
+    //
+    // 注意 ESM/CJS 互操作：mineflayer-pathfinder 是 CommonJS 模块，其
+    // ``module.exports = { pathfinder, Movements, goals }``。在 ESM 中
+    // ``import`` 时，整个 ``module.exports`` 作为 ``default`` 导出，命名
+    // 导出由 cjs-module-lexer 静态检测——但 ``goals: require('./lib/goals')``
+    // 这类以 require 调用为值的属性可能不被识别为命名导出（实测 goals 为
+    // undefined）。因此这里优先取 default，再回退到命名导出兜底。
+    const pfModule = (await import('mineflayer-pathfinder')) as {
+      default?: {
+        pathfinder: (bot: Bot) => void;
+        Movements: new (bot: Bot) => unknown;
+        goals: { GoalFollow: new (entity: Entity, range: number) => unknown };
+      };
+      pathfinder?: (bot: Bot) => void;
+      Movements?: new (bot: Bot) => unknown;
+      goals?: { GoalFollow: new (entity: Entity, range: number) => unknown };
+    };
+    const pfNs = pfModule.default ?? pfModule;
+    const pathfinder = pfNs.pathfinder;
+    const Movements = pfNs.Movements;
+    const goals = pfNs.goals;
+    if (!pathfinder || !Movements || !goals) {
+      throw new Error(
+        'mineflayer-pathfinder 模块导出异常：pathfinder/Movements/goals 缺失'
+      );
+    }
     const mc = this.options.minecraft;
     // mineflayer 在运行时接受 version=false 表示自动协商版本，
     // 但其 .d.ts 仅声明 version: string。这里通过 Omit + 重声明放宽签名。
@@ -216,6 +284,13 @@ export default class MCBot extends EventEmitter {
     );
     const bot = mineflayer.createBot(botOpts as BotOptions);
     this.bot = bot;
+    // 注册 pathfinder 插件：loadPlugin 在原型上挂载，全程只需一次。
+    if (!pathfinderPluginLoaded) {
+      bot.loadPlugin(pathfinder);
+      pathfinderPluginLoaded = true;
+    }
+    // 缓存 pathfinder 工厂供后续调用使用（用于构造 Movements / GoalFollow）
+    this._pathfinderNs = { Movements, goals };
     this.bindBotEvents(bot);
   }
 
@@ -321,6 +396,11 @@ export default class MCBot extends EventEmitter {
 
     bot.on('playerLeft', (player: { username?: string }) => {
       if (!player || !player.username) return;
+      // 自动停止跟随：目标玩家下线时 pathfinder 的 GoalFollow 会因实体
+      // 失效而停止，这里同步更新内部状态，便于 Python 端查询原因。
+      if (this._followState && this._followState.active && this._followState.username === player.username) {
+        this.stopFollowing('target_left', true);
+      }
       this.emit('system_message', {
         message: `${player.username} 离开了游戏`,
         raw_kind: 'player_left',
@@ -593,6 +673,133 @@ export default class MCBot extends EventEmitter {
     this.bot.whisper(String(username), String(message));
   }
 
+  // ------------------------------------------------------------------
+  // 工具辅助：pathfinder / 跟随玩家
+  //
+  // 这些方法供 src/tools/* 下的 RPC 处理器调用，不直接暴露给 ws 层。
+  // 工具自身只是状态编排，底层移动能力由 pathfinder 完成。
+  // ------------------------------------------------------------------
+
+  /**
+   * 获取在线玩家用户名列表（仅含已加载实体的玩家）。
+   *
+   * "已加载实体"指 ``bot.players[name].entity`` 非空，即 bot 能看到该玩家
+   * 的位置。远距离或跨维度的玩家不会在此列表中，跟随工具据此判断目标
+   * 是否可达。
+   */
+  getOnlinePlayers(): string[] {
+    if (!this.bot) return [];
+    const players = this.bot.players || {};
+    const out: string[] = [];
+    for (const name of Object.keys(players)) {
+      const p = players[name];
+      if (p && p.entity) out.push(name);
+    }
+    return out;
+  }
+
+  /**
+   * 取指定玩家对应的实体（用于 GoalFollow 构造）；玩家不存在或实体未加载
+   * 时返回 null。调用方据此决定是否开始/继续跟随。
+   */
+  getPlayerEntity(username: string): Entity | null {
+    if (!this.bot) return null;
+    const player = (this.bot.players || {})[username];
+    if (!player) return null;
+    return (player as { entity?: Entity | null }).entity ?? null;
+  }
+
+  /**
+   * 启动跟随指定玩家。
+   *
+   * 实现：以 pathfinder 的 ``GoalFollow(entity, range)`` 作为**动态**目标
+   * （``setGoal(goal, true)``）——动态目标会在每次路径计算时调用
+   * ``hasChanged`` 检测目标位置变化，自动重算路径，从而持续跟随移动
+   * 中的玩家。
+   *
+   * 重复调用：会先停止旧的跟随再设置新目标，避免目标叠加。
+   *
+   * Args:
+   *   username: 跟随目标玩家用户名。
+   *   range:    跟随距离（方块），bot 进入此半径即视为到达，
+   *             超出则会寻路靠近。建议 1-3。
+   *
+   * Throws:
+   *   bot 未连接、pathfinder 未就绪、目标玩家不可见时抛错。
+   */
+  startFollowing(username: string, range = 1): void {
+    if (!this.bot) throw new Error('bot 未连接');
+    if (!this._pathfinderNs) throw new Error('pathfinder 未就绪（spawn 尚未完成）');
+    const pathfinder = (this.bot as unknown as { pathfinder?: { setGoal: (g: unknown, dynamic?: boolean) => void; setMovements: (m: unknown) => void } }).pathfinder;
+    if (!pathfinder) throw new Error('pathfinder 插件未加载');
+
+    const entity = this.getPlayerEntity(username);
+    if (!entity) {
+      throw new Error(`玩家 ${username} 不在线或不在可见范围`);
+    }
+
+    // 停止已有跟随（如有），再设置新目标
+    this.stopFollowingInternal('restart', false);
+
+    const Movements = this._pathfinderNs.Movements;
+    const GoalFollow = this._pathfinderNs.goals.GoalFollow;
+    // Movements 描述 pathfinder 允许的动作集合（挖掘/放置/游泳等）。
+    // 使用默认配置，未来可按需暴露参数（如禁用挖掘）。
+    const movements = new Movements(this.bot);
+    pathfinder.setMovements(movements);
+    const goal = new GoalFollow(entity, range);
+    pathfinder.setGoal(goal, true);
+
+    this._followState = {
+      username,
+      range,
+      active: true,
+      lastStopReason: '',
+      updatedAt: Date.now(),
+    };
+    console.log(`[bot] 开始跟随玩家: ${username} (range=${range})`);
+  }
+
+  /**
+   * 停止跟随玩家（停止 pathfinder 的当前目标）。
+   *
+   * Args:
+   *   reason:   停止原因记录到状态（'manual' / 'goal_lost' / 'restart' 等）。
+   *   resetGoal: 是否同时清空 pathfinder 的 goal。true 时彻底停止寻路；
+   *             false 仅重置内部跟随状态（用于 restart 场景，紧接着会
+   *             设置新目标）。
+   */
+  stopFollowing(reason = 'manual', resetGoal = true): void {
+    this.stopFollowingInternal(reason, resetGoal);
+  }
+
+  private stopFollowingInternal(reason: string, resetGoal: boolean): void {
+    if (this.bot && resetGoal) {
+      const pathfinder = (this.bot as unknown as { pathfinder?: { setGoal: (g: null, dynamic?: boolean) => void; stop?: () => void } }).pathfinder;
+      if (pathfinder) {
+        try { pathfinder.stop?.(); } catch { /* ignore */ }
+        try { pathfinder.setGoal(null, false); } catch { /* ignore */ }
+      }
+    }
+    if (this._followState) {
+      const wasActive = this._followState.active;
+      this._followState.active = false;
+      this._followState.lastStopReason = reason;
+      this._followState.updatedAt = Date.now();
+      if (wasActive) {
+        console.log(`[bot] 停止跟随 ${this._followState.username} (reason=${reason})`);
+      }
+    }
+  }
+
+  /**
+   * 取跟随状态快照。null 表示从未跟随；active=false 表示已停止但保留
+   * 最后一次的目标与停止原因，便于 Python 端查询为何停止。
+   */
+  getFollowState(): FollowState | null {
+    return this._followState;
+  }
+
   async quit(reason = 'disconnect'): Promise<void> {
     this.intentionalQuit = true;
     this.hasSpawned = false;
@@ -606,6 +813,8 @@ export default class MCBot extends EventEmitter {
     }
     this.pendingDeathMessage = false;
     this.lastDeathMessage = null;
+    // 退出前显式停止跟随，避免 pathfinder 在 bot end 后继续持有过期实体
+    this.stopFollowing('bot_quit', true);
     if (this.bot) {
       try {
         this.bot.quit(reason);

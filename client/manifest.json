@@ -2,7 +2,7 @@
     "name": "mc_adapter",
     "display_name": "Minecraft 适配器",
     "version": "1.0.0",
-    "description": "基于 mineflayer bridge 的 Minecraft 平台适配器，支持加入游戏与聊天收发",
+    "description": "基于 mineflayer bridge 的 Minecraft 平台适配器，支持加入游戏与聊天收发，并暴露 follow_player 等工具供 LLM 调用",
     "author": "MoFox Team",
     "dependencies": {
         "plugins": [],
@@ -18,8 +18,15 @@
         {
             "component_type": "service",
             "component_name": "mc_bridge",
-            "description": "MC bridge RPC 服务，暴露 send_chat/get_status/call_rpc 供其他组件调用",
+            "description": "MC bridge RPC 服务，暴露 send_chat/get_status/call_rpc/follow_player 供其他组件调用",
             "dependencies": []
+        },
+        {
+            "component_type": "tool",
+            "component_name": "follow_player",
+            "description": "让 bot 跟随指定玩家，受 tools.follow_player.enabled 配置开关控制；bridge 端 RPC 总是注册",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
         }
     ],
     "entry_point": "plugin.py",

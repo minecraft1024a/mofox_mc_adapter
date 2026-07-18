@@ -1,0 +1,39 @@
+/**
+ * Bridge 工具注册表。
+ *
+ * 设计：
+ * - 每个 "工具" 是一个独立的 ``.ts`` 文件，``export`` 一个 ``RpcHandler``。
+ * - 本文件统一聚合所有工具处理器，并以 ``method`` 名登记到 HANDLERS 表。
+ * - ws 层（src/index.ts）只需 ``import { TOOL_HANDLERS } from './tools/index.js'``
+ *   并展开到自己的 HANDLERS，无需逐个工具 import。
+ *
+ * 与配置的关系：
+ * - 工具层的 RPC 处理器**总是注册**（bridge 端不区分谁会调用、是否启用）。
+ * - "工具是否启用" 的语义在 Python 端（Neo-MoFox Tool 组件层）实现：
+ *   bridge 不感知工具开关，仅暴露能力。Python 端通过插件配置决定是否
+ *   注册对应的 BaseTool 子类到 LLM tool 调度器。
+ *
+ * 新增工具步骤：
+ * 1. 在 ``src/tools/`` 下创建 ``<name>.ts``，``export`` 一个 ``RpcHandler``。
+ * 2. 在本文件的 ``TOOL_HANDLERS`` 表中登记 ``method`` 名 -> handler。
+ * 3. 在 Python 端 ``client/tools/<name>.py`` 创建对应的 BaseTool 子类，
+ *   并在 ``client/plugin.py`` 中按配置开关注册。
+ */
+
+import type MCBot from '../bot.js';
+import { followPlayerHandler } from './follow_player.js';
+
+/** RPC 处理器类型：与 src/index.ts 中的 RpcHandler 等价。 */
+export type RpcHandler = (bot: MCBot, args: Record<string, unknown>) => Promise<unknown> | unknown;
+
+/**
+ * 工具 RPC 处理器表。
+ *
+ * key   = bridge rpc method 名（Python 端通过 adapter_command action 调用）
+ * value = 处理器函数
+ *
+ * bridge 总是注册全部工具方法；是否对外暴露给 LLM 由 Python 端配置决定。
+ */
+export const TOOL_HANDLERS: Record<string, RpcHandler> = {
+  follow_player: followPlayerHandler,
+};

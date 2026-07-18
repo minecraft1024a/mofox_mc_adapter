@@ -1,10 +1,15 @@
 """MC Adapter 配置定义。
 
-配置分四个节：
+配置分五个节：
 - plugin：适配器启用开关与配置版本。
 - bot：Bot 在 MC 中的身份信息（用户名/昵称），用于核心 bot_info 与消息 sender。
 - bridge：与 Node.js bridge 进程的 WebSocket 连接信息。
 - features：v1 行为开关，后续可扩展（如系统消息是否注入到聊天流）。
+- tools：工具层开关。每个工具对应一个 bridge RPC method，Python 端以
+  BaseTool 组件形式暴露给 LLM。``tools.enabled`` 是总开关，关闭后所有
+  工具都不会注册到 LLM（即便分项开关开启）；每个工具子节另有独立开关
+  ``enabled`` 用于单独控制。bridge 端的 RPC 总是注册，开关仅在 Python
+  端控制是否暴露给 LLM。
 """
 
 from __future__ import annotations
@@ -142,7 +147,51 @@ class MCAdapterConfig(BaseConfig):
             tag="general",
         )
 
+    @config_section("tools", title="工具开关", tag="tool")
+    class ToolsSection(SectionBase):
+        """工具层开关。
+
+        每个工具对应一个 bridge RPC method（bridge 端总是注册），
+        Python 端以 BaseTool 组件形式暴露给 LLM。本节控制是否将
+        工具注册到 LLM tool 调度器：
+
+        - ``enabled`` 为总开关：关闭后所有工具都不注册（即便分项开关开启）。
+        - 各工具子节另有独立开关，用于单独控制。
+
+        bridge 端 RPC 的注册不受本节影响——``MCBridgeService`` 的具名方法
+        始终可被代码直接调用，本节仅决定是否暴露给 LLM 自动调用。
+        """
+
+        enabled: bool = Field(
+            default=True,
+            description=(
+                "工具总开关：关闭后所有 MC 工具都不会注册到 LLM。"
+                "bridge 端 RPC 仍可被代码直接调用，仅影响 LLM 自动调用"
+            ),
+            label="启用工具",
+            tag="tool",
+        )
+
+        @config_section("follow_player", title="跟随玩家", tag="tool")
+        class FollowPlayerSection(SectionBase):
+            """跟随玩家工具开关。
+
+            开启后注册 ``FollowPlayerTool``，LLM 可调用此工具让 bot
+            跟随指定玩家。bridge 端 ``follow_player`` RPC 始终可用，
+            本开关仅控制是否以 BaseTool 形式暴露给 LLM。
+            """
+
+            enabled: bool = Field(
+                default=True,
+                description="是否将跟随玩家工具暴露给 LLM",
+                label="启用跟随玩家工具",
+                tag="tool",
+            )
+
+        follow_player: FollowPlayerSection = Field(default_factory=FollowPlayerSection)
+
     plugin: PluginSection = Field(default_factory=PluginSection)
     bot: BotSection = Field(default_factory=BotSection)
     bridge: BridgeSection = Field(default_factory=BridgeSection)
     features: FeaturesSection = Field(default_factory=FeaturesSection)
+    tools: ToolsSection = Field(default_factory=ToolsSection)
