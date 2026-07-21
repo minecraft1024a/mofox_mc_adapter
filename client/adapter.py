@@ -120,10 +120,10 @@ class MCAdapter(BaseAdapter):
         不注入聊天流。
     """
 
-    adapter_name = "mc_adapter"
+    name = "mc_adapter"
     adapter_version = "1.0.0"
     adapter_author = "MoFox Team"
-    adapter_description = "基于 mineflayer bridge 的 Minecraft 平台适配器"
+    description = "基于 mineflayer bridge 的 Minecraft 平台适配器"
     platform = PLATFORM
 
     run_in_subprocess = False
@@ -446,7 +446,7 @@ class MCAdapter(BaseAdapter):
         params = {
             "type": msg_type,
             "raw": raw,
-            "adapter": self.get_signature() or self.adapter_name,
+            "adapter": self.get_signature() or self.name,
             "platform": self.platform,
         }
         try:

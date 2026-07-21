@@ -49,8 +49,8 @@ class MCBridgeService(BaseService):
     所有方法均为 async，返回 AdapterManager 风格的响应字典。
     """
 
-    service_name = "mc_bridge"
-    service_description = (
+    name = "mc_bridge"
+    description = (
         "Minecraft bridge RPC 服务，封装 send_adapter_command 通道，"
         "暴露 send_chat/get_status/ping/call_rpc 等方法供其他组件调用。"
     )

@@ -43,8 +43,8 @@ class FollowPlayerTool(BaseTool):
     bot 断开。
     """
 
-    tool_name: str = "follow_player"
-    tool_description: str = (
+    name: str = "follow_player"
+    description: str = (
         "控制 MC bot 跟随指定玩家。\n\n"
         "【操作类型 action】\n"
         "- 'start'：开始跟随 username 指定的玩家，bot 会持续寻路靠近目标。\n"
