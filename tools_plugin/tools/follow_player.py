@@ -26,11 +26,11 @@ from src.app.plugin_system.base import BaseTool
 from src.kernel.logger import get_logger
 
 if TYPE_CHECKING:
-    from ..bridge_service import MCBridgeService
+    from mc_adapter.bridge_service import MCBridgeService
 
-logger = get_logger("mc_adapter")
+logger = get_logger("mc_tools")
 
-#: MCBridgeService 的组件签名，用于通过 service_api 获取 Service 实例
+#: MCBridgeService 的组件签名（来自 mc_adapter 插件），用于通过 service_api 获取 Service 实例
 _BRIDGE_SERVICE_SIGNATURE = "mc_adapter:service:mc_bridge"
 
 
@@ -105,13 +105,11 @@ class FollowPlayerTool(BaseTool):
         if action_normalized not in ("start", "stop", "status"):
             return False, f"无效的 action: {action!r}，应为 'start' / 'stop' / 'status'"
 
-        # 获取 MCBridgeService 实例（按签名查找，不直接耦合源码）
         service = service_api.get_service(_BRIDGE_SERVICE_SIGNATURE)
         if service is None:
             return False, "MC bridge 服务未就绪，请确认 mc_adapter 插件已加载"
         bridge_service: "MCBridgeService" = service  # type: ignore[assignment]
 
-        # 构造 bridge rpc 的 args
         rpc_args: dict[str, Any] = {"action": action_normalized}
         if action_normalized == "start":
             username_clean = (username or "").strip()
@@ -120,11 +118,8 @@ class FollowPlayerTool(BaseTool):
             rpc_args["username"] = username_clean
             rpc_args["range"] = int(range) if isinstance(range, (int, float)) else 1
 
-        # 调用 bridge RPC（通过 adapter_command 通道）
         result = await bridge_service.follow_player(rpc_args)
 
-        # result 形如 {"status": "ok", "data": {...}, "message": ""}
-        # 或 {"status": "error", "message": "..."} / {"status": "failed", ...}
         status = result.get("status", "error")
         data = result.get("data")
         message = result.get("message", "")
@@ -134,7 +129,6 @@ class FollowPlayerTool(BaseTool):
             logger.warning(f"follow_player 调用失败: action={action_normalized} result={result}")
             return False, err_msg
 
-        # 成功：把 data 原样回传（LLM 友好的结构化字典）
         if not isinstance(data, dict):
             return True, {"raw": data}
         return True, data

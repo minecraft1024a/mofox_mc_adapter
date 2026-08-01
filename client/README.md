@@ -1,7 +1,8 @@
 # MC Adapter (客户端 / Neo-MoFox 插件)
 
 Neo-MoFox 平台适配器，通过 WebSocket 连接 [mineflayer bridge](../server/README.md)
-进程，将 Minecraft 聊天桥接进 Neo-MoFox 核心。
+进程，将 Minecraft 聊天桥接进 Neo-MoFox 核心，并暴露 `MCBridgeService` 供
+[mc_tools 插件](../tools_plugin/README.md) 调用。
 
 ## 架构
 
@@ -18,6 +19,9 @@ Neo-MoFox 平台适配器，通过 WebSocket 连接 [mineflayer bridge](../serve
 | -------- | ------------- | ------------------------------------------------------------ |
 | adapter  | `mc_adapter`  | Minecraft 平台适配器，桥接 chat/whisper/system_message 事件  |
 | service  | `mc_bridge`   | RPC 服务，封装 `send_adapter_command` 通道，对外暴露稳定方法 |
+
+工具组件（FollowPlayerTool / GetStatusTool 等）已迁移到独立插件
+[mc_tools](../tools_plugin/README.md)，本插件不再注册任何 BaseTool 子类。
 
 ## 安装
 
@@ -54,7 +58,10 @@ rpc_timeout = 30.0           # adapter_command 调用默认超时（秒）
 [features]
 forward_system_messages = true   # 转发玩家加入/离开为系统消息
 forward_whisper_as_chat = true   # 私聊作为普通聊天处理
+forward_death_messages = true    # 转发 bot 死亡事件为聊天流
 ```
+
+工具开关已迁移到 `mc_tools` 插件配置（`config/plugins/mc_tools/config.toml`）。
 
 ## 调用 bridge RPC
 
@@ -84,34 +91,18 @@ result = await adapter_api.send_adapter_command(
 
 ### Bridge 暴露的 RPC 方法
 
-| method      | args                          | 返回 result                                          |
-| ----------- | ----------------------------- | ---------------------------------------------------- |
-| `ping`      | `{}`                          | `{pong: true, username, online}`                     |
-| `get_status`| `{}`                          | `{online, username, uuid, host, port, health, ...}` |
-| `send_chat` | `{message: string}`           | `{sent: true}`                                       |
+| method            | args                          | 返回 result                                          |
+| ----------------- | ----------------------------- | ---------------------------------------------------- |
+| `ping`            | `{}`                          | `{pong: true, username, online}`                     |
+| `get_status`      | `{}`                          | `{online, username, uuid, host, port, health, ...}` |
+| `send_chat`       | `{message: string}`           | `{sent: true}`                                       |
+| `follow_player`   | `{action, username?, range?}` | `{following, target, range, ...}`                   |
+| `view_inventory`  | `{}`                          | `{held_item, armor, inventory, free_slots, ...}`    |
+| `get_surroundings`| `{radius?, block_filter?, entity_filter?}` | `{center, radius, blocks[], entities[]}` |
+| `break_block`     | `{action, x?, y?, z?, force_look?}` | `{broken, position, name, dig_time_ms}`       |
+| `goto_position`   | `{action, x?, y?, z?, range?, mode?}` | `{going, target, range, mode, ...}`          |
+| `craft_item`      | `{action, item?, count?, crafting_table?, radius?}` | `{crafted, item_id, count, used_table, ...}` |
 
-新增方法：在 `server/src/index.ts` 的 `HANDLERS` 表中登记，无需改 Python 侧。
+新增方法：在 `server/src/tools/<name>.ts` 中实现处理器，在
+`server/src/tools/index.ts` 的 `TOOL_HANDLERS` 表中登记，无需改 Python 侧。
 
-## 为未来工具调用做好准备
-
-v1 仅实现加入游戏与聊天，但已为后续扩展铺好路径：
-
-1. **协议层**：bridge 的 `rpc` 消息类型支持任意 `method`+`args`，新增能力只需在
-   `HANDLERS` 注册方法，Python 侧无需改协议代码。
-2. **服务层**：`MCBridgeService.call_rpc(method, args)` 作为通用逃生舱，可立即调用
-   任何新方法；稳定后再补具名方法（如 `move_to`、`place_block`）。
-3. **工具层**：未来新增 `BaseTool` 子类时，直接调用 `MCBridgeService` 的具名方法即可，
-   无需关心 WebSocket 细节。例如：
-
-   ```python
-   class MCStatusTool(BaseTool):
-       tool_name = "mc_status"
-       tool_description = "查询 MC bot 当前状态"
-
-       async def execute(self) -> tuple[bool, str]:
-           service = service_api.get_service("mc_adapter:service:mc_bridge")
-           result = await service.get_status()
-           if result.get("status") != "ok":
-               return False, result.get("message", "查询失败")
-           return True, str(result.get("data"))
-   ```

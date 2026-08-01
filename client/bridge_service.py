@@ -149,8 +149,9 @@ class MCBridgeService(BaseService):
         实现，底层为 mineflayer-pathfinder 的 ``GoalFollow`` 动态目标）。
 
         bridge 端 RPC 总是注册，本方法直接转发调用，不受 ``tools`` 配置开关
-        影响——开关仅控制是否以 BaseTool 形式暴露给 LLM（见
-        ``tools/follow_player.py``）。
+        影响——开关仅控制是否以 BaseTool 形式暴露给 LLM。BaseTool 子类
+        ``FollowPlayerTool`` 已迁移到独立插件 ``mc_tools``，调用本方法时
+        无需依赖 mc_tools 是否加载。
 
         Args:
             args: 操作参数字典，结构为::

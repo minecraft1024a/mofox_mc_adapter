@@ -1,0 +1,68 @@
+{
+    "name": "mc_tools",
+    "display_name": "Minecraft 工具集",
+    "version": "1.0.0",
+    "description": "Minecraft 平台专属 LLM 工具集：跟随玩家、获取状态、查看背包、查看周围、破坏方块、前往坐标、合成物品。强依赖 mc_adapter 插件已加载。",
+    "author": "MoFox Team",
+    "dependencies": {
+        "plugins": [],
+        "components": [
+            "mc_adapter:service:mc_bridge"
+        ]
+    },
+    "include": [
+        {
+            "component_type": "tool",
+            "component_name": "follow_player",
+            "description": "让 bot 跟随指定玩家，受 tools.follow_player.enabled 配置开关控制；bridge 端 RPC 总是注册",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "get_status",
+            "description": "查询 bot 当前状态（生命/饥饿/位置/经验等），受 tools.get_status.enabled 配置开关控制",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "view_inventory",
+            "description": "查看 bot 背包/装备/手持物品，受 tools.view_inventory.enabled 配置开关控制",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "get_surroundings",
+            "description": "查看 bot 周围方块与实体（玩家/怪物/掉落物），受 tools.get_surroundings.enabled 配置开关控制",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "break_block",
+            "description": "让 bot 破坏指定坐标方块，受 tools.break_block.enabled 配置开关控制",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "goto_position",
+            "description": "让 bot 寻路到指定坐标，受 tools.goto_position.enabled 配置开关控制",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "craft_item",
+            "description": "让 bot 合成指定物品，受 tools.craft_item.enabled 配置开关控制",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        }
+    ],
+    "entry_point": "plugin.py",
+    "min_core_version": "1.0.0",
+    "python_dependencies": [],
+    "dependencies_required": true
+}

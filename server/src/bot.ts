@@ -31,6 +31,30 @@ interface FollowState {
 }
 
 /**
+ * 寻路到指定坐标的运行时状态。
+ *
+ * 与 FollowState 类似：调用 goto_position 后 pathfinder 会以 GoalBlock /
+ * GoalNear / GoalXZ 持续寻路，直到到达 / 不可达 / stop_pathfinding 终止。
+ * 状态对象记录目标与最后状态，供 stop / status 查询。
+ */
+interface GotoState {
+  /** 目标坐标（GoalBlock/GoalNear 模式有完整 x/y/z；GoalXZ 模式 y 可能为 0） */
+  x: number;
+  y: number;
+  z: number;
+  /** 到达半径（方块）；0 表示精确到达（GoalBlock/GoalXZ），>0 表示 GoalNear */
+  range: number;
+  /** 寻路模式：'block' / 'xz' / 'surface' */
+  mode: 'block' | 'xz' | 'surface';
+  /** 是否处于活跃寻路中 */
+  active: boolean;
+  /** 最近一次停止原因（'manual' / 'goal_reached' / 'no_path' / 'restart' 等） */
+  lastStopReason: string;
+  /** 最近一次更新时间戳（ms） */
+  updatedAt: number;
+}
+
+/**
  * MC 实体名（translate key）到中文显示名的映射。
  * 死亡消息中 with[1] 击杀者若为生物，结构为 { translate: "entity.xxx.name" }，
  * 若 prismarine-chat 的 toString() 未能解析（locale 缺失等），用此表兜底。
@@ -172,16 +196,26 @@ export default class MCBot extends EventEmitter {
   private static readonly DEATH_MESSAGE_TIMEOUT_MS = 2000;
 
   // mineflayer-pathfinder 命名空间缓存：spawnBot 时动态 import 后挂载，
-  // 供 follow_player 等工具构造 Movements / GoalFollow 目标使用。
+  // 供 follow_player / goto_position 等工具构造 Movements / GoalFollow /
+  // GoalBlock / GoalNear / GoalXZ 目标使用。
   // 运行时类型来自 mineflayer-pathfinder 模块（CJS 经 default 兜底取值）；
   // 这里用结构化类型保持松耦合。
   private _pathfinderNs: {
     Movements: new (bot: Bot) => unknown;
-    goals: { GoalFollow: new (entity: Entity, range: number) => unknown };
+    goals: {
+      GoalFollow: new (entity: Entity, range: number) => unknown;
+      GoalBlock: new (x: number, y: number, z: number) => unknown;
+      GoalNear: new (x: number, y: number, z: number, range: number) => unknown;
+      GoalXZ: new (x: number, z: number) => unknown;
+    };
   } | null = null;
 
   // 跟随玩家状态：null 表示当前未跟随；非 null 时记录目标用户名与活跃标志。
   private _followState: FollowState | null = null;
+
+  // 寻路状态：goto_position 工具使用。null 表示当前未寻路；
+  // 非 null 时记录目标与活跃标志，便于 status / stop 查询。
+  private _gotoState: GotoState | null = null;
 
   constructor(options: BridgeConfig) {
     super();
@@ -252,11 +286,21 @@ export default class MCBot extends EventEmitter {
       default?: {
         pathfinder: (bot: Bot) => void;
         Movements: new (bot: Bot) => unknown;
-        goals: { GoalFollow: new (entity: Entity, range: number) => unknown };
+        goals: {
+          GoalFollow: new (entity: Entity, range: number) => unknown;
+          GoalBlock: new (x: number, y: number, z: number) => unknown;
+          GoalNear: new (x: number, y: number, z: number, range: number) => unknown;
+          GoalXZ: new (x: number, z: number) => unknown;
+        };
       };
       pathfinder?: (bot: Bot) => void;
       Movements?: new (bot: Bot) => unknown;
-      goals?: { GoalFollow: new (entity: Entity, range: number) => unknown };
+      goals?: {
+        GoalFollow: new (entity: Entity, range: number) => unknown;
+        GoalBlock: new (x: number, y: number, z: number) => unknown;
+        GoalNear: new (x: number, y: number, z: number, range: number) => unknown;
+        GoalXZ: new (x: number, z: number) => unknown;
+      };
     };
     const pfNs = pfModule.default ?? pfModule;
     const pathfinder = pfNs.pathfinder;
@@ -265,6 +309,11 @@ export default class MCBot extends EventEmitter {
     if (!pathfinder || !Movements || !goals) {
       throw new Error(
         'mineflayer-pathfinder 模块导出异常：pathfinder/Movements/goals 缺失'
+      );
+    }
+    if (!goals.GoalFollow || !goals.GoalBlock || !goals.GoalNear || !goals.GoalXZ) {
+      throw new Error(
+        'mineflayer-pathfinder goals 缺失：GoalFollow/GoalBlock/GoalNear/GoalXZ 必须同时存在'
       );
     }
     const mc = this.options.minecraft;
@@ -800,6 +849,122 @@ export default class MCBot extends EventEmitter {
     return this._followState;
   }
 
+  // ------------------------------------------------------------------
+  // 工具辅助：寻路到指定坐标（goto_position）
+  //
+  // 与 follow_player 类似：底层用 pathfinder 的 GoalBlock / GoalNear /
+  // GoalXZ 目标驱动寻路。区别在于目标是固定坐标而非跟随实体。
+  // ------------------------------------------------------------------
+
+  /**
+   * 寻路到指定坐标。
+   *
+   * 实现：根据 mode 选择不同 pathfinder goal：
+   * - 'block'：GoalBlock(x,y,z)，精确到达该方块；range>0 时改用 GoalNear。
+   * - 'xz'：GoalXz(x,z)，仅水平坐标到达；y 被忽略。
+   * - 'surface'：GoalNear(x, bot.y, z, range)，到达半径内即视为到达，
+   *   便于在地表场景下避免卡死寻找精确 y。
+   *
+   * 重复调用：会先停止旧寻路再设置新目标，避免目标叠加。
+   *
+   * Args:
+   *   x, y, z: 目标坐标；mode='xz'/'surface' 时 y 可忽略。
+   *   range:    到达半径（方块）；0 表示精确到达，>0 表示 GoalNear。
+   *   mode:     'block'（默认） / 'xz' / 'surface'。
+   *
+   * Throws:
+   *   bot 未连接、pathfinder 未就绪、坐标越界时抛错。
+   */
+  startGoto(
+    x: number,
+    y: number,
+    z: number,
+    range = 0,
+    mode: 'block' | 'xz' | 'surface' = 'block',
+  ): void {
+    if (!this.bot) throw new Error('bot 未连接');
+    if (!this._pathfinderNs) throw new Error('pathfinder 未就绪（spawn 尚未完成）');
+    const pathfinder = (this.bot as unknown as { pathfinder?: { setGoal: (g: unknown, dynamic?: boolean) => void; setMovements: (m: unknown) => void } }).pathfinder;
+    if (!pathfinder) throw new Error('pathfinder 插件未加载');
+
+    // 停止已有寻路（如有），再设置新目标
+    this.stopGotoInternal('restart', false);
+
+    const Movements = this._pathfinderNs.Movements;
+    const goals = this._pathfinderNs.goals;
+    const movements = new Movements(this.bot);
+    pathfinder.setMovements(movements);
+
+    let goal: unknown;
+    if (mode === 'xz') {
+      goal = new goals.GoalXZ(x, z);
+    } else if (mode === 'surface') {
+      // 用当前 y 作为参考高度，便于在地表附近到达
+      const cy = Math.floor(this.bot.entity?.position?.y ?? y);
+      const r = range > 0 ? range : 2;
+      goal = new goals.GoalNear(x, cy, z, r);
+    } else if (range > 0) {
+      goal = new goals.GoalNear(x, y, z, range);
+    } else {
+      goal = new goals.GoalBlock(x, y, z);
+    }
+    // 非动态目标：到达后 pathfinder 自动停止。
+    pathfinder.setGoal(goal, false);
+
+    this._gotoState = {
+      x,
+      y,
+      z,
+      range,
+      mode,
+      active: true,
+      lastStopReason: '',
+      updatedAt: Date.now(),
+    };
+    console.log(`[bot] 开始寻路到 (${x},${y},${z}) mode=${mode} range=${range}`);
+  }
+
+  /**
+   * 停止当前寻路。
+   *
+   * Args:
+   *   reason:    停止原因记录到状态。
+   *   resetGoal: 是否同时清空 pathfinder 的 goal。true 时彻底停止；
+   *              false 仅重置内部状态（用于 restart 场景）。
+   */
+  stopGoto(reason = 'manual', resetGoal = true): void {
+    this.stopGotoInternal(reason, resetGoal);
+  }
+
+  private stopGotoInternal(reason: string, resetGoal: boolean): void {
+    if (this.bot && resetGoal) {
+      const pathfinder = (this.bot as unknown as { pathfinder?: { setGoal: (g: null, dynamic?: boolean) => void; stop?: () => void } }).pathfinder;
+      if (pathfinder) {
+        try { pathfinder.stop?.(); } catch { /* ignore */ }
+        try { pathfinder.setGoal(null, false); } catch { /* ignore */ }
+      }
+    }
+    if (this._gotoState) {
+      const wasActive = this._gotoState.active;
+      this._gotoState.active = false;
+      this._gotoState.lastStopReason = reason;
+      this._gotoState.updatedAt = Date.now();
+      if (wasActive) {
+        console.log(
+          `[bot] 停止寻路到 (${this._gotoState.x},${this._gotoState.y},${this._gotoState.z}) reason=${reason}`
+        );
+      }
+    }
+  }
+
+  /**
+   * 取寻路状态快照。null 表示从未寻路；active=false 表示已停止但保留
+   * 最后一次的目标与停止原因，便于 Python 端查询为何停止。
+   */
+  getGotoState(): GotoState | null {
+    return this._gotoState;
+  }
+
   async quit(reason = 'disconnect'): Promise<void> {
     this.intentionalQuit = true;
     this.hasSpawned = false;
@@ -813,8 +978,9 @@ export default class MCBot extends EventEmitter {
     }
     this.pendingDeathMessage = false;
     this.lastDeathMessage = null;
-    // 退出前显式停止跟随，避免 pathfinder 在 bot end 后继续持有过期实体
+    // 退出前显式停止跟随与寻路，避免 pathfinder 在 bot end 后继续持有过期目标
     this.stopFollowing('bot_quit', true);
+    this.stopGoto('bot_quit', true);
     if (this.bot) {
       try {
         this.bot.quit(reason);
