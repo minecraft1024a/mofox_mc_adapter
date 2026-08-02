@@ -29,9 +29,9 @@ export const viewInventoryHandler: RpcHandler = async (bot: MCBot) => {
 
   const inv = b.inventory;
   const items = inv.items();
-  // Player inventory 总槽位 = 非空槽位数 + 空槽位数。
-  // mineflayer 的 inventory.items() 返回非空槽位；emptySlotCount()
-  // 返回空槽位。两者相加即为总槽位（背包 27 + 快捷栏 9 = 36）。
+  // inventory.items() 已只返回玩家主背包与快捷栏中的非空物品。
+  // Item.slot 是窗口绝对槽位号（主背包 9-35、快捷栏 36-44），
+  // 不能拿它与容量 36 比较，否则会漏掉整个快捷栏。
   const totalSlots = items.length + inv.emptySlotCount();
   const armorSlotNames: Record<number, string> = {
     5: 'head',
@@ -51,15 +51,14 @@ export const viewInventoryHandler: RpcHandler = async (bot: MCBot) => {
   }[] = [];
 
   for (const item of items) {
-    const slot = item.slot;
-    const base = {
-      name: item.name,
-      displayName: item.displayName,
-    };
-    if (slot >= 5 && slot <= 8) {
-      armor.push({ slot: armorSlotNames[slot] ?? `slot_${slot}`, ...base });
-    } else if (slot >= 0 && slot < totalSlots) {
-      inventory.push(toItemInfo(item));
+    inventory.push(toItemInfo(item));
+  }
+
+  // 装备槽不属于 inventory.items() 的玩家物品栏范围，需要直接读取窗口槽位。
+  for (const [slotText, slotName] of Object.entries(armorSlotNames)) {
+    const item = inv.slots[Number(slotText)];
+    if (item) {
+      armor.push({ slot: slotName, name: item.name, displayName: item.displayName });
     }
   }
 

@@ -10,6 +10,7 @@ const DEFAULT_CONFIG: BridgeConfig = {
     auth: 'offline',
     version: false,
     hideErrors: false,
+    world_path: '',
   },
   bridge: {
     host: '127.0.0.1',
@@ -66,6 +67,7 @@ function readEnvOverrides(): Partial<BridgeConfig> {
     const v = env.MC_VERSION;
     setPath(overrides, ['minecraft', 'version'], /^\d+(\.\d+)+$/.test(v) ? v : false);
   }
+  if (env.MC_WORLD_PATH) setPath(overrides, ['minecraft', 'world_path'], env.MC_WORLD_PATH);
   if (env.MC_BRIDGE_HOST) setPath(overrides, ['bridge', 'host'], env.MC_BRIDGE_HOST);
   if (env.MC_BRIDGE_PORT) setPath(overrides, ['bridge', 'port'], Number(env.MC_BRIDGE_PORT));
   if (env.MC_BRIDGE_SECRET) setPath(overrides, ['bridge', 'secret'], env.MC_BRIDGE_SECRET);

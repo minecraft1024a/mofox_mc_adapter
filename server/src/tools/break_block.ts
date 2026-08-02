@@ -20,6 +20,8 @@ import { Vec3 } from 'vec3';
 import type MCBot from '../bot.js';
 import type { RpcHandler } from './index.js';
 
+const digQueues = new WeakMap<Bot, Promise<void>>();
+
 export const breakBlockHandler: RpcHandler = async (bot: MCBot, args) => {
   if (!bot.isOnline()) throw new Error('break_block: bot 未连接');
   const mcBot = bot as unknown as { bot: Bot | null };
@@ -67,15 +69,26 @@ export const breakBlockHandler: RpcHandler = async (bot: MCBot, args) => {
   else if (flRaw === 'ignore') forceLook = 'ignore';
   else throw new Error(`break_block: force_look 应为 'true'/'false'/'ignore'，收到 '${flRaw}'`);
 
-  const start = Date.now();
-  await b.dig(block, forceLook, 'auto');
-  const elapsed = Date.now() - start;
+  const previous = digQueues.get(b) ?? Promise.resolve();
+  const queuedDig = previous.catch(() => undefined).then(async () => {
+    const start = Date.now();
+    await b.dig(block, forceLook, 'auto');
+    const elapsed = Date.now() - start;
 
-  return {
-    broken: true,
-    position: { x, y, z },
-    name: (block as unknown as { name?: string }).name ?? '',
-    displayName: (block as unknown as { displayName?: string }).displayName ?? '',
-    dig_time_ms: elapsed,
-  };
+    return {
+      broken: true,
+      position: { x, y, z },
+      name: (block as unknown as { name?: string }).name ?? '',
+      displayName: (block as unknown as { displayName?: string }).displayName ?? '',
+      dig_time_ms: elapsed,
+    };
+  });
+  const queueTail = queuedDig.then(() => undefined, () => undefined);
+  digQueues.set(b, queueTail);
+
+  try {
+    return await queuedDig;
+  } finally {
+    if (digQueues.get(b) === queueTail) digQueues.delete(b);
+  }
 };

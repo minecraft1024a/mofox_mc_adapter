@@ -16,12 +16,25 @@
 
 from __future__ import annotations
 
+from .activate_block import ActivateBlockTool
+from .attack_entity import AttackEntityTool
 from .break_block import BreakBlockTool
+from .container_action import ContainerActionTool
 from .craft_item import CraftItemTool
+from .drop_item import DropItemTool
+from .equip_item import EquipItemTool
 from .follow_player import FollowPlayerTool
 from .get_status import GetStatusTool
 from .get_surroundings import GetSurroundingsTool
 from .goto_position import GotoPositionTool
+from .interact_entity import InteractEntityTool
+from .look_at import LookAtTool
+from .place_block import PlaceBlockTool
+from .run_command import RunCommandTool
+from .set_controls import SetControlsTool
+from .sleep_action import SleepActionTool
+from .swing_arm import SwingArmTool
+from .use_item import UseItemTool
 from .view_inventory import ViewInventoryTool
 
 __all__ = [
@@ -32,4 +45,17 @@ __all__ = [
     "BreakBlockTool",
     "GotoPositionTool",
     "CraftItemTool",
+    "AttackEntityTool",
+    "InteractEntityTool",
+    "ActivateBlockTool",
+    "UseItemTool",
+    "PlaceBlockTool",
+    "EquipItemTool",
+    "DropItemTool",
+    "SetControlsTool",
+    "LookAtTool",
+    "RunCommandTool",
+    "ContainerActionTool",
+    "SleepActionTool",
+    "SwingArmTool",
 ]

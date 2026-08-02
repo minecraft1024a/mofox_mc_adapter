@@ -126,7 +126,9 @@ class FollowPlayerTool(BaseTool):
 
         if status != "ok":
             err_msg = message or f"bridge rpc 失败: {result}"
-            logger.warning(f"follow_player 调用失败: action={action_normalized} result={result}")
+            logger.warning(
+                f"follow_player 调用失败: action={action_normalized} result={result}"
+            )
             return False, err_msg
 
         if not isinstance(data, dict):

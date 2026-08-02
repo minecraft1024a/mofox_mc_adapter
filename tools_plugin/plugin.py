@@ -10,6 +10,19 @@
 - BreakBlockTool：破坏指定坐标方块。
 - GotoPositionTool：寻路到指定坐标。
 - CraftItemTool：合成指定物品。
+- AttackEntityTool：攻击指定实体（左键攻击）。
+- InteractEntityTool：与实体交互（右键/骑乘/下马）。
+- ActivateBlockTool：激活方块（右键方块，开门/开关等）。
+- UseItemTool：使用手持物品（右键使用/释放）。
+- PlaceBlockTool：放置手持方块。
+- EquipItemTool：装备物品（手持/穿戴/快捷栏）。
+- DropItemTool：丢弃物品。
+- SetControlsTool：按键控制（移动/跳跃/潜行/冲刺）。
+- LookAtTool：看向指定位置/实体。
+- RunCommandTool：执行服务器命令（/tp、/give 等）。
+- ContainerActionTool：操作容器（箱子/熔炉/村民交易等）。
+- SleepActionTool：睡觉/醒来。
+- SwingArmTool：挥动手臂（动作展示）。
 
 所有工具均通过 ``mc_adapter`` 插件暴露的 ``MCBridgeService`` 调用 bridge
 RPC，因此**强依赖** ``mc_adapter`` 插件（适配器 + 服务）已加载并就绪。
@@ -31,13 +44,27 @@ from src.app.plugin_system.base import BasePlugin, register_plugin
 from src.kernel.logger import get_logger
 
 from .config import MCToolsConfig
+from .context_injector import MinecraftChunkContextHandler
 from .tools import (
+    ActivateBlockTool,
+    AttackEntityTool,
     BreakBlockTool,
+    ContainerActionTool,
     CraftItemTool,
+    DropItemTool,
+    EquipItemTool,
     FollowPlayerTool,
     GetStatusTool,
     GetSurroundingsTool,
     GotoPositionTool,
+    InteractEntityTool,
+    LookAtTool,
+    PlaceBlockTool,
+    RunCommandTool,
+    SetControlsTool,
+    SleepActionTool,
+    SwingArmTool,
+    UseItemTool,
     ViewInventoryTool,
 )
 
@@ -56,7 +83,9 @@ class MCToolsPlugin(BasePlugin):
     plugin_name: str = "mc_tools"
     plugin_description: str = (
         "Minecraft 平台工具集：跟随玩家、获取状态、查看背包、查看周围、"
-        "破坏方块、前往坐标、合成物品。强依赖 mc_adapter 插件已加载。"
+        "破坏方块、前往坐标、合成物品、攻击实体、交互实体、激活方块、"
+        "使用物品、放置方块、装备物品、丢弃物品、按键控制、看向、"
+        "执行命令、容器操作、睡觉、挥动手臂。强依赖 mc_adapter 插件已加载。"
     )
     plugin_version: str = "1.0.0"
     plugin_author: str = "MoFox Team"
@@ -76,7 +105,9 @@ class MCToolsPlugin(BasePlugin):
         config = cast(MCToolsConfig, self.config) if self.config else None
         if config is None or not config.plugin.enabled:
             return components
-        if config is None or not config.tools.enabled:
+        if config.context.enabled:
+            components.append(MinecraftChunkContextHandler)
+        if not config.tools.enabled:
             return components
 
         if config.tools.follow_player.enabled:
@@ -93,6 +124,32 @@ class MCToolsPlugin(BasePlugin):
             components.append(GotoPositionTool)
         if config.tools.craft_item.enabled:
             components.append(CraftItemTool)
+        if config.tools.attack_entity.enabled:
+            components.append(AttackEntityTool)
+        if config.tools.interact_entity.enabled:
+            components.append(InteractEntityTool)
+        if config.tools.activate_block.enabled:
+            components.append(ActivateBlockTool)
+        if config.tools.use_item.enabled:
+            components.append(UseItemTool)
+        if config.tools.place_block.enabled:
+            components.append(PlaceBlockTool)
+        if config.tools.equip_item.enabled:
+            components.append(EquipItemTool)
+        if config.tools.drop_item.enabled:
+            components.append(DropItemTool)
+        if config.tools.set_controls.enabled:
+            components.append(SetControlsTool)
+        if config.tools.look_at.enabled:
+            components.append(LookAtTool)
+        if config.tools.run_command.enabled:
+            components.append(RunCommandTool)
+        if config.tools.container_action.enabled:
+            components.append(ContainerActionTool)
+        if config.tools.sleep_action.enabled:
+            components.append(SleepActionTool)
+        if config.tools.swing_arm.enabled:
+            components.append(SwingArmTool)
         return components
 
     async def on_plugin_loaded(self) -> None:
@@ -115,7 +172,36 @@ class MCToolsPlugin(BasePlugin):
                 enabled_list.append("goto_position")
             if config.tools.craft_item.enabled:
                 enabled_list.append("craft_item")
-            components_str = ", tools=" + ",".join(enabled_list) if enabled_list else ""
+            if config.tools.attack_entity.enabled:
+                enabled_list.append("attack_entity")
+            if config.tools.interact_entity.enabled:
+                enabled_list.append("interact_entity")
+            if config.tools.activate_block.enabled:
+                enabled_list.append("activate_block")
+            if config.tools.use_item.enabled:
+                enabled_list.append("use_item")
+            if config.tools.place_block.enabled:
+                enabled_list.append("place_block")
+            if config.tools.equip_item.enabled:
+                enabled_list.append("equip_item")
+            if config.tools.drop_item.enabled:
+                enabled_list.append("drop_item")
+            if config.tools.set_controls.enabled:
+                enabled_list.append("set_controls")
+            if config.tools.look_at.enabled:
+                enabled_list.append("look_at")
+            if config.tools.run_command.enabled:
+                enabled_list.append("run_command")
+            if config.tools.container_action.enabled:
+                enabled_list.append("container_action")
+            if config.tools.sleep_action.enabled:
+                enabled_list.append("sleep_action")
+            if config.tools.swing_arm.enabled:
+                enabled_list.append("swing_arm")
+            context_status = "enabled" if config.context.enabled else "disabled"
+            components_str = f", chunk_context={context_status}"
+            if enabled_list:
+                components_str += ", tools=" + ",".join(enabled_list)
         logger.info(f"mc_tools 插件已加载{components_str}")
 
     async def on_plugin_unloaded(self) -> None:

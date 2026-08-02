@@ -5,7 +5,8 @@
     "username": "MoFox_Bot",
     "auth": "offline",
     "version": "1.20.2",
-    "hideErrors": false
+    "hideErrors": false,
+    "world_path": "D:/Minecraft/server-1.20.2/world"
   },
   "bridge": {
     "host": "127.0.0.1",

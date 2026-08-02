@@ -146,6 +146,8 @@ export interface BridgeConfig {
     auth: 'offline' | 'microsoft';
     version: string | false;
     hideErrors: boolean;
+    /** 可选的服务端主世界目录，用于只读获取原版结构 NBT。 */
+    world_path: string;
   };
   bridge: {
     host: string;

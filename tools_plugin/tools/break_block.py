@@ -113,7 +113,10 @@ class BreakBlockTool(BaseTool):
                 elif fl == "ignore":
                     args["force_look"] = "ignore"
                 else:
-                    return False, f"无效的 force_look: {force_look!r}，应为 'true'/'false'/'ignore'"
+                    return (
+                        False,
+                        f"无效的 force_look: {force_look!r}，应为 'true'/'false'/'ignore'",
+                    )
 
         result = await bridge_service.call_rpc("break_block", args)
         status = result.get("status", "error")

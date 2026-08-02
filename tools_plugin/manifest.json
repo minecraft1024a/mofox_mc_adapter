@@ -12,6 +12,13 @@
     },
     "include": [
         {
+            "component_type": "event_handler",
+            "component_name": "minecraft_chunk_context",
+            "description": "在每次 Minecraft LLM 请求前注入 bot 当前区块的方块、实体、生物群系与可观察特征摘要",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
             "component_type": "tool",
             "component_name": "follow_player",
             "description": "让 bot 跟随指定玩家，受 tools.follow_player.enabled 配置开关控制；bridge 端 RPC 总是注册",

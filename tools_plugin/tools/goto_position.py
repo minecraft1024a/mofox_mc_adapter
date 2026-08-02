@@ -79,7 +79,9 @@ class GotoPositionTool(BaseTool):
             "操作类型：'goto'（前往）/ 'stop'（停止）/ 'status'（查询状态）",
         ],
         x: Annotated[float, "目标 x 坐标；goto 时必需"] = 0.0,
-        y: Annotated[float, "目标 y 坐标；goto mode='block' 时必需，mode='xz'/'surface' 时忽略"] = 0.0,
+        y: Annotated[
+            float, "目标 y 坐标；goto mode='block' 时必需，mode='xz'/'surface' 时忽略"
+        ] = 0.0,
         z: Annotated[float, "目标 z 坐标；goto 时必需"] = 0.0,
         range: Annotated[
             int,

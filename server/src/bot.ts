@@ -235,6 +235,10 @@ export default class MCBot extends EventEmitter {
     return this.bot?.player?.uuid || '';
   }
 
+  worldPath(): string {
+    return this.options.minecraft.world_path;
+  }
+
   getStatus(): BotStatus {
     if (!this.bot) {
       return {

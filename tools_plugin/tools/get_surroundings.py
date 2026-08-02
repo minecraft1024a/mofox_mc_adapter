@@ -8,9 +8,11 @@ mineflayer 的 ``findBlocks`` 与 ``entities`` API 收集局部信息。
 工具语义：
 - 单次查询，无副作用。
 - 用于"周围有什么""附近有什么玩家/怪物""附近有没有 xxx 方块"等意图。
-- ``radius`` 控制扫描半径（方块），过大可能耗时。
-- ``block_filter`` 可指定方块名（如 "minecraft:iron_ore"）只返回匹配项；
-  留空时返回附近所有方块的去重摘要。
+- ``radius`` 控制扫描半径（方块），默认 8；上限与 bot 客户端视距同步
+  （= 视距区块数 × 16，通常 128 格）。配合 block_filter 时可用大半径
+  （如 32~128）在已加载区块内搜寻远处资源。
+- ``block_filter`` 可指定方块名（如 "minecraft:oak_log"）只返回匹配项；
+  留空时返回附近所有方块的去重摘要（半径限制 16）。
 - ``entity_filter`` 可指定实体类型（"player"/"mob"/"item"/"all"）。
 """
 
@@ -45,11 +47,14 @@ class GetSurroundingsTool(BaseTool):
         "- 调用 break_block 前定位目标方块位置。\n"
         "- 跟随/前往前确认附近环境是否安全。\n\n"
         "【参数】\n"
-        "- radius：扫描半径（方块），默认 8，范围 [1, 32]。过大可能耗时。\n"
+        "- radius：扫描半径（方块），默认 8；上限与 bot 视距同步（= 视距区块数 × 16，\n"
+        "  通常 128）。配合 block_filter 可用大半径在已加载区块内搜寻远处资源\n"
+        "  （如找树/矿用 32~128）。过大且无过滤可能耗时。\n"
         "- block_filter：可选，仅返回匹配的方块名。支持：\n"
         "  - 完整 id：'minecraft:oak_log' / 'oak_log'\n"
         "  - 模糊后缀/包含（≥3 字符）：'log' 会匹配 oak_log/birch_log/spruce_log 等\n"
         "  - displayName：'Oak Log' 也能命中\n"
+        "  - 组合多个：可传数组如 ['oak_log', 'birch_log']（匹配任一）\n"
         "  留空返回附近所有方块的去重摘要（最多 64 个，半径限制 16）。\n"
         "- entity_filter：可选，过滤实体类型：\n"
         "  'player'（玩家）/ 'mob'（怪物与生物）/ 'item'（掉落物）/\n"
@@ -67,11 +72,11 @@ class GetSurroundingsTool(BaseTool):
         self,
         radius: Annotated[
             int,
-            "扫描半径（方块），默认 8，范围 [1, 32]",
+            "扫描半径（方块），默认 8；上限与 bot 视距同步（通常 128）；配合 block_filter 可用大半径搜寻远处资源",
         ] = 8,
         block_filter: Annotated[
             str,
-            "可选方块名过滤（如 'minecraft:iron_ore'）；留空返回附近所有方块去重摘要",
+            "可选方块名过滤（如 'minecraft:oak_log'、'log'、['oak_log','birch_log']）；留空返回附近所有方块去重摘要",
         ] = "",
         entity_filter: Annotated[
             str,
@@ -81,7 +86,7 @@ class GetSurroundingsTool(BaseTool):
         """查询 bot 周围方块与实体。
 
         Args:
-            radius: 扫描半径（方块），默认 8，范围 [1, 32]。
+            radius: 扫描半径（方块），默认 8；上限与 bot 视距同步（通常 128）。
             block_filter: 可选方块名过滤。
             entity_filter: 可选实体类型过滤。
 
@@ -91,12 +96,16 @@ class GetSurroundingsTool(BaseTool):
         r = int(radius) if isinstance(radius, (int, float)) else 8
         if r < 1:
             r = 1
-        if r > 32:
-            r = 32
+        # 上限交给 bridge 端（与视距同步截断），这里只做基本合理性保护
+        if r > 256:
+            r = 256
 
         entity_filter_norm = (entity_filter or "all").strip().lower()
         if entity_filter_norm not in ("player", "mob", "item", "all"):
-            return False, f"无效的 entity_filter: {entity_filter!r}，应为 'player'/'mob'/'item'/'all'"
+            return (
+                False,
+                f"无效的 entity_filter: {entity_filter!r}，应为 'player'/'mob'/'item'/'all'",
+            )
 
         service = service_api.get_service(_BRIDGE_SERVICE_SIGNATURE)
         if service is None:
@@ -107,9 +116,13 @@ class GetSurroundingsTool(BaseTool):
             "radius": r,
             "entity_filter": entity_filter_norm,
         }
-        bf = (block_filter or "").strip()
-        if bf:
-            args["block_filter"] = bf
+        # block_filter 支持字符串或字符串数组（匹配任一）
+        if isinstance(block_filter, (list, tuple)):
+            cleaned = [str(x).strip() for x in block_filter if str(x).strip()]
+            if cleaned:
+                args["block_filter"] = cleaned
+        elif isinstance(block_filter, str) and block_filter.strip():
+            args["block_filter"] = block_filter.strip()
 
         result = await bridge_service.call_rpc("get_surroundings", args)
         status = result.get("status", "error")

@@ -13,7 +13,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated
 
 from src.app.plugin_system.api import service_api
 from src.app.plugin_system.base import BaseTool
@@ -54,7 +54,9 @@ class ViewInventoryTool(BaseTool):
 
     associated_platforms: list[str] = ["minecraft"]
 
-    async def execute(self) -> tuple[Annotated[bool, "是否成功"], Annotated[str | dict, "返回结果"]]:
+    async def execute(
+        self,
+    ) -> tuple[Annotated[bool, "是否成功"], Annotated[str | dict, "返回结果"]]:
         """查看 bot 当前背包。
 
         Returns:

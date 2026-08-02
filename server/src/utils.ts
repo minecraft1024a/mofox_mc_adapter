@@ -46,3 +46,117 @@ export function distance3d(a: Vec3Like, b: Vec3Like): number {
     (a.z - b.z) ** 2,
   );
 }
+
+/**
+ * 在 bot 可见实体中查找目标实体。
+ *
+ * 优先按 id 精确匹配（get_surroundings 返回的 id），否则按名称/类型模糊匹配：
+ * - 名称匹配：实体 name / displayName / username 包含目标串（大小写不敏感）
+ * - 类型匹配：实体 type 精确等于目标串（如 'minecraft:cow' / 'cow'）
+ *
+ * 若同时匹配到多个，返回距离 bot 最近的一个。找不到返回 null。
+ *
+ * @param b mineflayer Bot 实例
+ * @param target 查找目标：实体 id（数字）或名称/类型（字符串）
+ */
+export function findEntity(
+  b: { entities?: Record<number, { id: number; position?: Vec3Like; name?: string; displayName?: string; username?: string; type?: string; kind?: string }>; entity?: { position?: Vec3Like } | null },
+  target: string | number,
+): { id: number; position?: Vec3Like; name?: string; displayName?: string; username?: string; type?: string; kind?: string } | null {
+  const entities = b.entities ?? {};
+  const selfPos = b.entity?.position;
+
+  if (typeof target === 'number') {
+    const exact = entities[target];
+    if (exact) return exact;
+    // 数字也可能被当作字符串 id 传入
+    for (const ent of Object.values(entities)) {
+      if (String(ent.id) === String(target)) return ent;
+    }
+    return null;
+  }
+
+  const needle = normalizeMcName(target);
+  if (!needle) return null;
+
+  let best: ReturnType<typeof findEntity> = null;
+  let bestDist = Infinity;
+  for (const ent of Object.values(entities)) {
+    const names = [
+      ent.name,
+      ent.displayName,
+      ent.username,
+      ent.type,
+      ent.kind,
+    ].filter((n): n is string => typeof n === 'string' && n.length > 0);
+    let matched = false;
+    for (const n of names) {
+      const nNorm = normalizeMcName(n);
+      if (nNorm === needle || nNorm.includes(needle) || needle.includes(nNorm)) {
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) continue;
+    const dist = selfPos && ent.position ? distance3d(selfPos, ent.position) : 0;
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = ent;
+    }
+  }
+  return best;
+}
+
+/**
+ * 把坐标参数归一化为 {x,y,z} 数字。
+ * 支持数字或数字字符串；非法时返回 null。
+ */
+export function parseCoords(
+  args: Record<string, unknown>,
+  ...keys: string[]
+): { x: number; y: number; z: number } | null {
+  const out: Record<string, number> = {};
+  for (const key of keys) {
+    const raw = args?.[key];
+    const num = typeof raw === 'number' && Number.isFinite(raw)
+      ? raw
+      : typeof raw === 'string' && raw.trim() !== ''
+        ? Number(raw)
+        : NaN;
+    if (!Number.isFinite(num)) return null;
+    out[key] = num;
+  }
+  return { x: out.x ?? 0, y: out.y ?? 0, z: out.z ?? 0 };
+}
+
+/**
+ * 将 'top'/'bottom'/'north'/'south'/'east'/'west' 方向名映射为 Vec3Like。
+ * 非法方向返回 null。
+ */
+export function parseFaceVector(face: string): Vec3Like | null {
+  const f = String(face ?? '').trim().toLowerCase();
+  switch (f) {
+    case 'top': case 'up': return { x: 0, y: 1, z: 0 };
+    case 'bottom': case 'down': return { x: 0, y: -1, z: 0 };
+    case 'north': return { x: 0, y: 0, z: -1 };
+    case 'south': return { x: 0, y: 0, z: 1 };
+    case 'east': return { x: 1, y: 0, z: 0 };
+    case 'west': return { x: -1, y: 0, z: 0 };
+    default: return null;
+  }
+}
+
+/**
+ * 解析布尔参数（支持 true/false/1/0/'true'/'false'）。
+ * 非法时返回默认值。
+ */
+export function parseBool(raw: unknown, def: boolean): boolean {
+  if (typeof raw === 'boolean') return raw;
+  if (typeof raw === 'number') return raw !== 0;
+  if (typeof raw === 'string') {
+    const s = raw.trim().toLowerCase();
+    if (s === 'true' || s === '1' || s === 'yes') return true;
+    if (s === 'false' || s === '0' || s === 'no') return false;
+  }
+  return def;
+}

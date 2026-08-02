@@ -3,7 +3,7 @@
  *
  * 接口约定（与 Python 端 GetSurroundingsTool.execute 对齐）：
  *
- *   args = { radius?: number,        // 默认 8，范围 [1, 32]
+ *   args = { radius?: number,        // 默认 8，上限 = bot 视距（chunk）× 16
  *            block_filter?: string,  // 可选，仅返回匹配方块（支持前缀/部分匹配）
  *            entity_filter?: string } // 'player'/'mob'/'item'/'all'，默认 'all'
  *
@@ -18,6 +18,9 @@
  *
  * 注意：mineflayer 的 world.getBlock 内部会调用 pos.floored()，因此
  * 传给 blockAt 的坐标必须是真正的 Vec3 实例，不能用普通 {x,y,z} 对象。
+ *
+ * 半径上限与客户端视距同步：mineflayer 只能扫描已加载区块内的方块，
+ * 上限取 bot.settings.viewDistance（区块数）× 16 格，超出也扫不到。
  */
 
 import type { Bot } from 'mineflayer';
@@ -36,7 +39,17 @@ export const getSurroundingsHandler: RpcHandler = async (bot: MCBot, args) => {
   if (!centerRaw) throw new Error('get_surroundings: bot 位置未知');
   const center: Vec3Like = { x: centerRaw.x, y: centerRaw.y, z: centerRaw.z };
 
-  // ---- 半径归一化 ----
+  // ---- 半径归一化：上限与服务器视距同步 ----
+  // 优先用服务器下发的真实视距 bot.game.serverViewDistance（login 包，区块数），
+  // 客户端请求值 bot.settings.viewDistance 只是 'far'|'normal'|'short'|'tiny'|number，
+  // 实际下发的区块以服务器为准（服务器视距 = min(服务器配置, 客户端请求)）。
+  // radius 超过已加载区块范围也扫不到方块，因此直接以上限截断。
+  const viewDistanceChunks = viewDistanceToChunks(
+    (b.game as { serverViewDistance?: unknown } | undefined)?.serverViewDistance ??
+      (b.settings as { viewDistance?: unknown } | undefined)?.viewDistance,
+  );
+  const maxRadius = Math.max(1, viewDistanceChunks * 16);
+
   const radiusRaw = args?.radius;
   let radius = 8;
   if (typeof radiusRaw === 'number' && Number.isFinite(radiusRaw)) {
@@ -46,7 +59,7 @@ export const getSurroundingsHandler: RpcHandler = async (bot: MCBot, args) => {
     if (Number.isFinite(parsed)) radius = Math.floor(parsed);
   }
   if (radius < 1) radius = 1;
-  if (radius > 32) radius = 32;
+  if (radius > maxRadius) radius = maxRadius;
 
   // ---- 实体类型过滤 ----
   const entityFilterRaw = String(args?.entity_filter ?? 'all').toLowerCase();
@@ -57,7 +70,12 @@ export const getSurroundingsHandler: RpcHandler = async (bot: MCBot, args) => {
       : 'all';
 
   const blockFilterRaw = args?.block_filter;
-  const blockFilter = typeof blockFilterRaw === 'string' ? blockFilterRaw.trim() : '';
+  const blockFilter: string | string[] =
+    Array.isArray(blockFilterRaw)
+      ? blockFilterRaw.map((f: unknown) => String(f).trim()).filter(Boolean)
+      : typeof blockFilterRaw === 'string'
+        ? blockFilterRaw.trim()
+        : '';
 
   // ---- 实体查询 ----
   const entities = collectEntitiesNearby(b, entityFilter, radius, center, b.entity?.id);
@@ -70,7 +88,9 @@ export const getSurroundingsHandler: RpcHandler = async (bot: MCBot, args) => {
     distance: number;
   }[];
 
-  if (blockFilter) {
+  const hasFilter = Array.isArray(blockFilter) ? blockFilter.length > 0 : blockFilter.length > 0;
+
+  if (hasFilter) {
     blocks = findMatchingBlocks(b, blockFilter, radius, center);
   } else {
     blocks = collectNearbyBlockSummary(b, radius, center);
@@ -92,12 +112,13 @@ export const getSurroundingsHandler: RpcHandler = async (bot: MCBot, args) => {
  * - 模糊后缀/前缀：'log' 会匹配所有以 'log' 结尾或包含 'log' 的方块
  *   （oak_log / birch_log / spruce_log 等），便于 LLM 用泛指名查询
  * - displayName 模糊匹配：'Oak Log' 也能命中
+ * - 数组组合：['oak_log', 'birch_log'] 匹配任一（并集）
  *
  * 找不到任何匹配方块时返回空列表（不抛错），便于上层给出友好提示。
  */
 function findMatchingBlocks(
   b: Bot,
-  blockFilter: string,
+  blockFilter: string | string[],
   radius: number,
   center: Vec3Like,
 ): {
@@ -116,7 +137,7 @@ function findMatchingBlocks(
     return [];
   }
 
-  // 解析匹配 id 列表
+  // 解析匹配 id 列表（数组 = 各过滤条件的并集）
   const ids = resolveBlockIds(registry, blockFilter);
   if (ids.length === 0) {
     return [];
@@ -126,7 +147,7 @@ function findMatchingBlocks(
   const positions = b.findBlocks({
     matching: ids,
     maxDistance: radius,
-    count: 64,
+    count: 128,
     useExtraInfo: false,
   });
 
@@ -135,9 +156,10 @@ function findMatchingBlocks(
       const blk = b.blockAt(p as Vec3, false) as unknown as
         | { name?: string; displayName?: string }
         | null;
+      const fallbackName = Array.isArray(blockFilter) ? blockFilter.join('/') : blockFilter;
       return {
-        name: blk?.name ?? blockFilter,
-        displayName: blk?.displayName ?? blockFilter,
+        name: blk?.name ?? fallbackName,
+        displayName: blk?.displayName ?? fallbackName,
         position: { x: p.x, y: p.y, z: p.z },
         distance: distance3d({ x: p.x, y: p.y, z: p.z }, center),
       };
@@ -146,9 +168,9 @@ function findMatchingBlocks(
 }
 
 /**
- * 把 blockFilter 字符串解析为方块 id 列表。
+ * 把 blockFilter（字符串或字符串数组）解析为方块 id 列表。
  *
- * 解析顺序：
+ * 解析顺序（对每个过滤项）：
  * 1. 精确匹配 blocksByName[normalized]
  * 2. 后缀/包含匹配：registry 中所有 name 以 blockFilter 结尾或包含 blockFilter 的方块
  * 3. displayName 精确匹配（大小写不敏感）
@@ -161,29 +183,36 @@ function resolveBlockIds(
     blocksByName?: Record<string, { id: number; name: string }>;
     blocksArray?: { id: number; name: string; displayName: string }[];
   },
-  blockFilter: string,
+  blockFilter: string | string[],
 ): number[] {
   const out = new Set<number>();
-  const filter = normalizeMcName(blockFilter);
-  const filterLower = blockFilter.toLowerCase();
+  const filters = Array.isArray(blockFilter)
+    ? blockFilter.map((f) => String(f).trim()).filter(Boolean)
+    : [String(blockFilter).trim()];
 
-  // 1. 精确 name 匹配
-  const exact = registry.blocksByName?.[filter];
-  if (exact) out.add(exact.id);
+  for (const item of filters) {
+    if (!item) continue;
+    const filter = normalizeMcName(item);
+    const filterLower = item.toLowerCase();
 
-  const arr = registry.blocksArray ?? [];
-  for (const blk of arr) {
-    // 2. name 后缀/包含匹配（normalized 后比较）
-    const n = normalizeMcName(blk.name);
-    if (n === filter) {
-      out.add(blk.id);
-    } else if (filter.length >= 3 && (n.endsWith(filter) || n.includes(filter))) {
-      out.add(blk.id);
-    } else {
-      // 3/4. displayName 匹配
-      const dn = (blk.displayName ?? '').toLowerCase();
-      if (dn === filterLower || (filter.length >= 3 && dn.includes(filterLower))) {
+    // 1. 精确 name 匹配
+    const exact = registry.blocksByName?.[filter];
+    if (exact) out.add(exact.id);
+
+    const arr = registry.blocksArray ?? [];
+    for (const blk of arr) {
+      // 2. name 后缀/包含匹配（normalized 后比较）
+      const n = normalizeMcName(blk.name);
+      if (n === filter) {
         out.add(blk.id);
+      } else if (filter.length >= 3 && (n.endsWith(filter) || n.includes(filter))) {
+        out.add(blk.id);
+      } else {
+        // 3/4. displayName 匹配
+        const dn = (blk.displayName ?? '').toLowerCase();
+        if (dn === filterLower || (filter.length >= 3 && dn.includes(filterLower))) {
+          out.add(blk.id);
+        }
       }
     }
   }
@@ -309,4 +338,34 @@ function collectEntitiesNearby(
 
   out.sort((a, b) => a.distance - b.distance);
   return out;
+}
+
+/**
+ * 把 mineflayer 的 ViewDistance（'far'|'normal'|'short'|'tiny'|number）
+ * 归一化为区块数。
+ *
+ * 对应关系（mineflayer 约定）：
+ * - 'far'    → 16
+ * - 'normal' → 8（默认）
+ * - 'short'  → 4
+ * - 'tiny'   → 2
+ * - number   → 原样（≥1）
+ * - undefined/未知 → 8（保守默认）
+ */
+function viewDistanceToChunks(vd: unknown): number {
+  if (typeof vd === 'number' && Number.isFinite(vd)) {
+    return Math.max(1, Math.floor(vd));
+  }
+  switch (vd) {
+    case 'far':
+      return 16;
+    case 'normal':
+      return 8;
+    case 'short':
+      return 4;
+    case 'tiny':
+      return 2;
+    default:
+      return 8;
+  }
 }

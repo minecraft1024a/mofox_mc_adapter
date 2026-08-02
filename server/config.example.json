@@ -5,7 +5,8 @@
     "username": "MoFox_Bot",
     "auth": "offline",
     "version": false,
-    "hideErrors": false
+    "hideErrors": false,
+    "world_path": ""
   },
   "bridge": {
     "host": "127.0.0.1",

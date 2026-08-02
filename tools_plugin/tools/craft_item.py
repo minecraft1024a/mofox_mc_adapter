@@ -103,7 +103,10 @@ class CraftItemTool(BaseTool):
         """
         action_norm = (action or "").strip().lower()
         if action_norm not in ("craft", "recipes", "find_table"):
-            return False, f"无效的 action: {action!r}，应为 'craft' / 'recipes' / 'find_table'"
+            return (
+                False,
+                f"无效的 action: {action!r}，应为 'craft' / 'recipes' / 'find_table'",
+            )
 
         service = service_api.get_service(_BRIDGE_SERVICE_SIGNATURE)
         if service is None:
@@ -127,7 +130,10 @@ class CraftItemTool(BaseTool):
 
             ct_norm = (crafting_table or "auto").strip().lower()
             if ct_norm not in ("auto", "search", "none"):
-                return False, f"无效的 crafting_table: {crafting_table!r}，应为 'auto' / 'search' / 'none'"
+                return (
+                    False,
+                    f"无效的 crafting_table: {crafting_table!r}，应为 'auto' / 'search' / 'none'",
+                )
             args["crafting_table"] = ct_norm
 
         if action_norm == "find_table":

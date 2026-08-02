@@ -35,7 +35,7 @@ from mofox_wire.types import UserRole
 
 from src.app.plugin_system.api.log_api import get_logger
 from src.core.config.core_config import get_core_config
-from src.core.components.base import BaseAdapter,PlatformSendResult
+from src.core.components.base import BaseAdapter
 from src.kernel.event import get_event_bus
 
 from .config import MCAdapterConfig
@@ -461,7 +461,7 @@ class MCAdapter(BaseAdapter):
     # 出站：MessageEnvelope -> bridge
     # ------------------------------------------------------------------
 
-    async def _send_platform_message(self, envelope: MessageEnvelope) -> PlatformSendResult:  # type: ignore[override]
+    async def _send_platform_message(self, envelope: MessageEnvelope) -> None:  # type: ignore[override]
         """将核心下发的消息转译为 bridge 协议并发送。
 
         分两条路径：
@@ -475,11 +475,11 @@ class MCAdapter(BaseAdapter):
 
         if seg_type == SEG_TYPE_ADAPTER_COMMAND:
             await self._handle_adapter_command(envelope, segment)  # type: ignore[arg-type]
-            return PlatformSendResult(success=True)
+            return
 
-        return await self._send_chat_envelope(envelope)
+        await self._send_chat_envelope(envelope)
 
-    async def _send_chat_envelope(self, envelope: MessageEnvelope) -> PlatformSendResult:
+    async def _send_chat_envelope(self, envelope: MessageEnvelope) -> None:
         """普通聊天出站：从 envelope 提取文本并通过 send_chat 下发。
 
         v1 仅支持纯文本：从 message_segment 中提取所有 text 段拼接后下发。
@@ -488,11 +488,11 @@ class MCAdapter(BaseAdapter):
         text = self._extract_text(envelope)
         if not text:
             logger.warning("MC 适配器暂不支持非文本消息，跳过发送")
-            return PlatformSendResult(success=False, error="消息为空或非文本，跳过发送")
+            return
 
         if not self._ws:
             logger.warning("WebSocket 未连接，无法发送消息")
-            return PlatformSendResult(success=False, error="WebSocket 未连接，无法发送消息")
+            return
 
         payload = orjson.dumps(
             {"type": OUTGOING_TYPE_SEND_CHAT, "message": text}
@@ -500,10 +500,8 @@ class MCAdapter(BaseAdapter):
         try:
             await self._ws.send(payload)
             logger.debug(f"已发送聊天到 bridge: {text[:200]}")
-            return PlatformSendResult(success=True)
         except Exception as e:
             logger.error(f"发送聊天到 bridge 失败: {e}")
-            return PlatformSendResult(success=False, error=str(e))
 
     async def _handle_adapter_command(
         self,
