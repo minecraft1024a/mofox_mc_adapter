@@ -8,6 +8,12 @@ NapCat.Framework.Windows.Once/
 log/
 logs/
 out/
+# 本地运行配置与运行依赖，不入库
+server/config.json
+versions/
+libraries/
+# 一次性调试脚本
+_test_*.py
 tool_call_benchmark.py
 run_maibot_core.bat
 run_voice.bat
