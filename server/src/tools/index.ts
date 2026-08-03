@@ -41,6 +41,7 @@ import { equipItemHandler } from './equip_item.js';
 import { followPlayerHandler } from './follow_player.js';
 import { getChunkContextHandler } from './get_chunk_context.js';
 import { getSurroundingsHandler } from './get_surroundings.js';
+import { gotoNearestHandler } from './goto_nearest.js';
 import { gotoPositionHandler } from './goto_position.js';
 import { interactEntityHandler } from './interact_entity.js';
 import { itemTransferHandler } from './item_transfer.js';
@@ -76,6 +77,7 @@ export const TOOL_HANDLERS: Record<string, RpcHandler> = {
   get_surroundings: getSurroundingsHandler,
   break_block: breakBlockHandler,
   goto_position: gotoPositionHandler,
+  goto_nearest: gotoNearestHandler,
   // ---- 调度器状态诊断（仅供 Python 端使用，不暴露给 LLM）----
   task_scheduler_status: taskSchedulerStatusHandler,
   craft_item: craftItemHandler,

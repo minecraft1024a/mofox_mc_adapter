@@ -987,8 +987,13 @@ export default class MCBot extends EventEmitter {
     return this._taskScheduler.enqueue(task);
   }
 
-  /** 取消调度任务（running 停止并启动下一项 / queued 移出队列）。直接转发。 */
+  /** 取消调度任务（running 停止并启动下一项 / queued 移出队列）。taskId=-1 表示当前 running。 */
   cancelTask(taskId: number, reason: TaskStopReason): void {
+    if (taskId === -1) {
+      const running = this._taskScheduler.getStatus().running;
+      if (running) this._taskScheduler.cancel(running.taskId, reason);
+      return;
+    }
     this._taskScheduler.cancel(taskId, reason);
   }
 
