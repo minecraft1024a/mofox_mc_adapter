@@ -1,7 +1,7 @@
 # MC Tools (Neo-MoFox 插件)
 
-Minecraft 平台专属 LLM 工具集，封装一系列让 bot 主动操作世界的工具：
-跟随玩家、获取状态、查看背包、查看周围、破坏方块、前往坐标、合成物品。
+Minecraft 平台专属 LLM 工具集，提供 27 个工具，覆盖原版生存玩家的移动、
+采集、合成、生存、实体、容器、工作站、观察与通信操作。
 
 ## 架构
 
@@ -50,6 +50,34 @@ ln -s /path/to/mc_adapter/tools_plugin plugins/mc_tools
 | `break_block`      | `break_block`      | 破坏指定坐标方块（dig/can_dig/stop）         |
 | `goto_position`    | `goto_position`    | 寻路到指定坐标（goto/stop/status）          |
 | `craft_item`       | `craft_item`       | 合成指定物品（craft/recipes/find_table）    |
+| `attack_entity` | `attack_entity` | 攻击实体 |
+| `interact_entity` | `interact_entity` | 右键、使用物品、骑乘和离开实体 |
+| `activate_block` | `activate_block` | 激活门、按钮、拉杆等方块 |
+| `use_item` | `use_item` | 使用、蓄力释放或停止使用手持物品 |
+| `place_block` | `place_block` | 放置手持方块 |
+| `equip_item` | `equip_item` | 手持、穿戴和卸下物品 |
+| `drop_item` | `drop_item` | 丢弃物品 |
+| `set_controls` | `set_controls` | 移动、跳跃、冲刺和潜行按键 |
+| `look_at` | `look_at` | 看向坐标或实体 |
+| `run_command` | `run_command` | 执行有权限的服务器命令 |
+| `container_action` | `container_action` | 容器打开、查看、存入和取出 |
+| `sleep_action` | `sleep_action` | 睡觉和醒来 |
+| `swing_arm` | `swing_arm` | 挥动主手或副手 |
+| `item_transfer` | `item_transfer` | 精确槽位转移、窗口点击和写书 |
+| `survival_action` | `survival_action` | 进食、钓鱼、重生和生存状态 |
+| `advanced_entity_action` | `advanced_entity_action` | 精确实体交互、实体放置和载具控制 |
+| `workstation_action` | `workstation_action` | 熔炉、附魔、铁砧、交易和通用工作站 |
+| `player_action` | `player_action` | 鞘翅、绝对视角、快捷栏和告示牌 |
+| `observation_action` | `observation_action` | 状态、准星、玩家、计分板和队伍 |
+| `communication_action` | `communication_action` | 聊天、私聊、补全、等待消息和资源包 |
+
+工作站使用两层接口：熔炉、附魔台、铁砧和村民交易由
+`workstation_action` 提供高层完成语义；切石机、织布机、锻造台、制图台、
+砂轮、酿造台、信标等先用 `workstation_action open/status` 获取窗口，再用
+`item_transfer move/click` 操作真实槽位，最后 `workstation_action close`。
+
+Java 26.2 的操作映射和连接支持边界见
+[JAVA_26_2_COMPATIBILITY.md](../JAVA_26_2_COMPATIBILITY.md)。
 
 ## 配置
 
@@ -82,6 +110,27 @@ enabled = true
 
 [tools.craft_item]
 enabled = true
+
+[tools.item_transfer]
+enabled = true
+
+[tools.survival_action]
+enabled = true
+
+[tools.advanced_entity_action]
+enabled = true
+
+[tools.workstation_action]
+enabled = true
+
+[tools.player_action]
+enabled = true
+
+[tools.observation_action]
+enabled = true
+
+[tools.communication_action]
+enabled = true
 ```
 
 各工具受 `tools.enabled` 总开关与对应分项开关双重控制。关闭后 bridge RPC
@@ -98,5 +147,12 @@ enabled = true
 | `break_block`      | `{action, x?, y?, z?, force_look?}`           | `{broken, position, name, dig_time_ms}`             |
 | `goto_position`    | `{action, x?, y?, z?, range?, mode?}`         | `{going, target, range, mode, ...}`                 |
 | `craft_item`       | `{action, item?, count?, crafting_table?, radius?}` | `{crafted, item_id, count, used_table, ...}`  |
+| `item_transfer` | `{action, from_slot?, to_slot?, count?, ...}` | `{moved/clicked/written, ...}` |
+| `survival_action` | `{action, timeout_ms?}` | `{fishing, outcome, health, food, ...}` |
+| `advanced_entity_action` | `{action, id?, x?, y?, z?, ...}` | `{entity/vehicle, ...}` |
+| `workstation_action` | `{action, x?, y?, z?, item?, ...}` | `{window/item/trades, ...}` |
+| `player_action` | `{action, yaw?, pitch?, slot?, ...}` | `{yaw/pitch/held, ...}` |
+| `observation_action` | `{action, max_distance?}` | `{status/block/entity/players, ...}` |
+| `communication_action` | `{action, message?, patterns?, ...}` | `{sent/message/matches, ...}` |
 
 bridge 端这些 RPC 总是注册，开关仅在 Python 端控制是否暴露给 LLM。

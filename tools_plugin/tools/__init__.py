@@ -17,9 +17,11 @@
 from __future__ import annotations
 
 from .activate_block import ActivateBlockTool
+from .advanced_entity_action import AdvancedEntityActionTool
 from .attack_entity import AttackEntityTool
 from .break_block import BreakBlockTool
 from .container_action import ContainerActionTool
+from .communication_action import CommunicationActionTool
 from .craft_item import CraftItemTool
 from .drop_item import DropItemTool
 from .equip_item import EquipItemTool
@@ -28,14 +30,19 @@ from .get_status import GetStatusTool
 from .get_surroundings import GetSurroundingsTool
 from .goto_position import GotoPositionTool
 from .interact_entity import InteractEntityTool
+from .item_transfer import ItemTransferTool
 from .look_at import LookAtTool
+from .observation_action import ObservationActionTool
 from .place_block import PlaceBlockTool
+from .player_action import PlayerActionTool
 from .run_command import RunCommandTool
 from .set_controls import SetControlsTool
 from .sleep_action import SleepActionTool
 from .swing_arm import SwingArmTool
+from .survival_action import SurvivalActionTool
 from .use_item import UseItemTool
 from .view_inventory import ViewInventoryTool
+from .workstation_action import WorkstationActionTool
 
 __all__ = [
     "FollowPlayerTool",
@@ -47,6 +54,7 @@ __all__ = [
     "CraftItemTool",
     "AttackEntityTool",
     "InteractEntityTool",
+    "AdvancedEntityActionTool",
     "ActivateBlockTool",
     "UseItemTool",
     "PlaceBlockTool",
@@ -56,6 +64,12 @@ __all__ = [
     "LookAtTool",
     "RunCommandTool",
     "ContainerActionTool",
+    "ItemTransferTool",
+    "WorkstationActionTool",
     "SleepActionTool",
+    "SurvivalActionTool",
+    "PlayerActionTool",
+    "ObservationActionTool",
+    "CommunicationActionTool",
     "SwingArmTool",
 ]

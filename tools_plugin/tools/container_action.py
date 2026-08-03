@@ -61,7 +61,8 @@ class ContainerActionTool(BaseTool):
         "- x, y, z：容器方块坐标（open 用）。\n"
         "- id：村民实体 id（open 用，打开交易窗口）。\n"
         "- from_slot / to_slot：move 用的源/目标槽位。\n"
-        "- item：put/take 用，按物品名匹配（如 'iron_ingot'）。\n\n"
+        "- item：put/take 用，按物品名匹配（如 'iron_ingot'）。\n"
+        "- count：put/take 的精确数量；省略表示源槽整组。\n\n"
         "【槽位约定】\n"
         "- 容器窗口：0-26 = 容器；27-35 = 主背包；36-44 = 快捷栏。\n"
         "- 玩家背包：9-35 = 主背包；36-44 = 快捷栏。\n\n"
@@ -87,6 +88,7 @@ class ContainerActionTool(BaseTool):
         from_slot: Annotated[float, "源槽位（move/put/take 用）"] = -1.0,
         to_slot: Annotated[float, "目标槽位（move 用）"] = -1.0,
         item: Annotated[str, "物品名（put/take 用），如 'iron_ingot'"] = "",
+        count: Annotated[int | None, "put/take 精确数量；省略表示整组"] = None,
     ) -> tuple[Annotated[bool, "是否成功"], Annotated[str | dict, "返回结果"]]:
         """执行容器操作。
 
@@ -96,6 +98,7 @@ class ContainerActionTool(BaseTool):
             id: 村民实体 id。
             from_slot/to_slot: 槽位。
             item: 物品名。
+            count: put/take 数量。
 
         Returns:
             (是否成功, 结果)。
@@ -125,6 +128,10 @@ class ContainerActionTool(BaseTool):
             args["to_slot"] = int(to_slot)
         if (item or "").strip():
             args["item"] = str(item).strip()
+        if count is not None:
+            if count < 1:
+                return False, "count 必须大于 0"
+            args["count"] = count
 
         if action_norm in ("move", "put", "take") and "item" not in args and "from_slot" not in args:
             return False, f"{action_norm} 需要 from_slot 或 item 参数"

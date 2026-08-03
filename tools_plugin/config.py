@@ -43,7 +43,7 @@ class MCToolsConfig(BaseConfig):
             tag="plugin",
         )
         config_version: str = Field(
-            default="1.0.0",
+            default="1.1.0",
             description="配置文件版本",
             label="配置版本",
             disabled=True,
@@ -339,6 +339,83 @@ class MCToolsConfig(BaseConfig):
                 tag="tool",
             )
 
+        @config_section("item_transfer", title="精确物品转移", tag="tool")
+        class ItemTransferSection(SectionBase):
+            """精确物品转移工具开关。"""
+
+            enabled: bool = Field(
+                default=True,
+                description="是否将精确槽位转移、窗口点击和写书工具暴露给 LLM",
+                label="启用精确物品转移工具",
+                tag="tool",
+            )
+
+        @config_section("survival_action", title="生存操作", tag="tool")
+        class SurvivalActionSection(SectionBase):
+            """进食、钓鱼和重生工具开关。"""
+
+            enabled: bool = Field(
+                default=True,
+                description="是否将进食、钓鱼、重生和生存状态工具暴露给 LLM",
+                label="启用生存操作工具",
+                tag="tool",
+            )
+
+        @config_section("advanced_entity_action", title="实体进阶操作", tag="tool")
+        class AdvancedEntityActionSection(SectionBase):
+            """实体精确交互和载具工具开关。"""
+
+            enabled: bool = Field(
+                default=True,
+                description="是否将实体精确交互、实体放置和载具控制工具暴露给 LLM",
+                label="启用实体进阶操作工具",
+                tag="tool",
+            )
+
+        @config_section("workstation_action", title="工作站操作", tag="tool")
+        class WorkstationActionSection(SectionBase):
+            """工作站工具开关。"""
+
+            enabled: bool = Field(
+                default=True,
+                description="是否将熔炉、附魔、铁砧、交易和通用工作站工具暴露给 LLM",
+                label="启用工作站操作工具",
+                tag="tool",
+            )
+
+        @config_section("player_action", title="玩家动作", tag="tool")
+        class PlayerActionSection(SectionBase):
+            """玩家原生动作工具开关。"""
+
+            enabled: bool = Field(
+                default=True,
+                description="是否将鞘翅、绝对视角、快捷栏和告示牌工具暴露给 LLM",
+                label="启用玩家动作工具",
+                tag="tool",
+            )
+
+        @config_section("observation_action", title="即时观察", tag="tool")
+        class ObservationActionSection(SectionBase):
+            """即时游戏状态观察工具开关。"""
+
+            enabled: bool = Field(
+                default=True,
+                description="是否将状态、准星、玩家、计分板和队伍观察工具暴露给 LLM",
+                label="启用即时观察工具",
+                tag="tool",
+            )
+
+        @config_section("communication_action", title="通信操作", tag="tool")
+        class CommunicationActionSection(SectionBase):
+            """聊天与资源包响应工具开关。"""
+
+            enabled: bool = Field(
+                default=True,
+                description="是否将聊天、私聊、补全、等待消息和资源包工具暴露给 LLM",
+                label="启用通信操作工具",
+                tag="tool",
+            )
+
         follow_player: FollowPlayerSection = Field(default_factory=FollowPlayerSection)
         get_status: GetStatusSection = Field(default_factory=GetStatusSection)
         view_inventory: ViewInventorySection = Field(
@@ -369,6 +446,23 @@ class MCToolsConfig(BaseConfig):
         )
         sleep_action: SleepActionSection = Field(default_factory=SleepActionSection)
         swing_arm: SwingArmSection = Field(default_factory=SwingArmSection)
+        item_transfer: ItemTransferSection = Field(default_factory=ItemTransferSection)
+        survival_action: SurvivalActionSection = Field(
+            default_factory=SurvivalActionSection
+        )
+        advanced_entity_action: AdvancedEntityActionSection = Field(
+            default_factory=AdvancedEntityActionSection
+        )
+        workstation_action: WorkstationActionSection = Field(
+            default_factory=WorkstationActionSection
+        )
+        player_action: PlayerActionSection = Field(default_factory=PlayerActionSection)
+        observation_action: ObservationActionSection = Field(
+            default_factory=ObservationActionSection
+        )
+        communication_action: CommunicationActionSection = Field(
+            default_factory=CommunicationActionSection
+        )
 
     plugin: PluginSection = Field(default_factory=PluginSection)
     context: ContextSection = Field(default_factory=ContextSection)

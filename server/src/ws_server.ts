@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { IncomingMessage } from 'node:http';
 import type { BridgeConfig, BridgeIncoming, BridgeOutgoing } from './types.js';
+import { stringifyBridgeJson } from './utils.js';
 
 type MessageHandler = (msg: BridgeIncoming, client: WebSocket) => void | Promise<void>;
 type ClientHandler = (client: WebSocket) => void;
@@ -110,7 +111,7 @@ export default class BridgeWSServer extends EventEmitter {
 
   broadcast(obj: BridgeOutgoing): void {
     if (!this.wss || this.clients.size === 0) return;
-    const data = JSON.stringify(obj);
+    const data = stringifyBridgeJson(obj);
     for (const client of this.clients) {
       try {
         if (client.readyState === WebSocket.OPEN) client.send(data);
@@ -123,7 +124,7 @@ export default class BridgeWSServer extends EventEmitter {
 
   sendTo(client: WebSocket | null | undefined, obj: BridgeOutgoing): void {
     if (!client || client.readyState !== WebSocket.OPEN) return;
-    try { client.send(JSON.stringify(obj)); }
+    try { client.send(stringifyBridgeJson(obj)); }
     catch (e) {
       const err = e as Error;
       console.warn('[ws] 单发失败:', err?.message || err);

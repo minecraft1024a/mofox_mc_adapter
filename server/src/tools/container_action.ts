@@ -67,8 +67,8 @@ export const containerActionHandler: RpcHandler = async (bot: MCBot, args) => {
     if (Number.isFinite(entityId)) {
       const target = b.entities?.[entityId];
       if (!target) throw new Error(`container_action: 实体 id=${entityId} 不存在`);
-      const typeNorm = String(target.type ?? '').toLowerCase();
-      if (!typeNorm.includes('villager')) {
+      const entityName = String(target.name ?? '').toLowerCase();
+      if (entityName !== 'villager') {
         throw new Error(`container_action: 实体 ${target.name ?? entityId} 不是村民，无法打开交易窗口`);
       }
       try {
@@ -121,7 +121,17 @@ export const containerActionHandler: RpcHandler = async (bot: MCBot, args) => {
   }
 
   // move / put / take
-  const w = b.currentWindow as { slots?: Array<{ name?: string; displayName?: string; count?: number } | null>; inventoryStart?: number; inventoryEnd?: number; hotbarStart?: number } | null;
+  const w = b.currentWindow as {
+    slots?: Array<{
+      name?: string;
+      displayName?: string;
+      type: number;
+      metadata: number;
+      count: number;
+    } | null>;
+    inventoryStart?: number;
+    inventoryEnd?: number;
+  } | null;
   if (!w) throw new Error('container_action: 当前没有打开的窗口，请先用 open');
 
   if (action === 'move') {
@@ -136,49 +146,74 @@ export const containerActionHandler: RpcHandler = async (bot: MCBot, args) => {
 
   // put: 背包 -> 容器；take: 容器 -> 背包
   const invStart = w.inventoryStart ?? 27;
-  const invEnd = w.inventoryEnd ?? 44;
+  const invEnd = w.inventoryEnd ?? w.slots?.length ?? 45;
   const itemName = String(args?.item ?? '').trim();
   const count = toCount(args?.count);
+  const sourceStart = action === 'put' ? invStart : 0;
+  const sourceEnd = action === 'put' ? invEnd : invStart;
+  const destStart = action === 'put' ? 0 : invStart;
+  const destEnd = action === 'put' ? invStart : invEnd;
+  const sourceByName = itemName.length > 0;
+  let from: number;
 
   if (itemName) {
-    // 按名称找匹配槽位
     const norm = itemName.toLowerCase().replace(/^minecraft:/, '');
-    const slots = (w.slots ?? [])
+    const match = (w.slots ?? [])
       .map((s, i) => ({ s, i }))
-      .filter(({ s }) => s && (s.name ?? '').toLowerCase().replace(/^minecraft:/, '') === norm);
-    if (slots.length === 0) {
-      throw new Error(`container_action: 窗口中没有 ${itemName}`);
+      .find(({ s, i }) =>
+        i >= sourceStart && i < sourceEnd &&
+        s && (s.name ?? '').toLowerCase().replace(/^minecraft:/, '') === norm,
+      );
+    if (!match) {
+      const area = action === 'put' ? '玩家背包' : '容器';
+      throw new Error(`container_action: ${area}中没有 ${itemName}`);
     }
-    const target = slots[0];
-    const isContainerSlot = target.i < invStart;
-    if (action === 'put' && isContainerSlot) {
-      throw new Error('container_action: put 需要从背包取物品，请指定 item 在背包中或使用 from_slot');
+    from = match.i;
+  } else {
+    const fromSlot = toSlot(args?.from_slot);
+    if (fromSlot === null) throw new Error('container_action: 需要 from_slot 或 item 参数');
+    if (fromSlot < sourceStart || fromSlot >= sourceEnd) {
+      const area = action === 'put'
+        ? `玩家背包槽位（${sourceStart}-${sourceEnd - 1}）`
+        : `容器槽位（0-${sourceEnd - 1}）`;
+      throw new Error(`container_action: ${action} 的 from_slot 应为${area}`);
     }
-    if (action === 'take' && !isContainerSlot) {
-      throw new Error('container_action: take 需要从容器取物品，请指定容器槽位或使用 from_slot');
-    }
-    await b.moveSlotItem(target.i, action === 'put' ? findEmptySlot(w, invStart, invEnd) : 36 + 8);
-    return { action, item: itemName, slot: target.i };
+    from = fromSlot;
   }
-
-  const from = toSlot(args?.from_slot);
-  if (from === null) throw new Error('container_action: 需要 from_slot 或 item 参数');
-  const isFromContainer = from < invStart;
-  const to = action === 'put'
-    ? findEmptySlot(w, invStart, invEnd)
-    : 36 + 8;
-  if (action === 'put' && !isFromContainer) {
-    throw new Error('container_action: put 的 from_slot 应为背包槽位（>= inventoryStart）');
+  const sourceItem = w.slots?.[from];
+  if (!sourceItem) {
+    throw new Error(`container_action: 源槽 ${from} 没有物品`);
   }
-  if (action === 'take' && isFromContainer) {
-    throw new Error('container_action: take 的 from_slot 应为容器槽位（< inventoryStart）');
+  const available = sourceByName
+    ? (w.slots ?? []).slice(sourceStart, sourceEnd).reduce(
+      (total, item) => total + (
+        item?.type === sourceItem.type && item.metadata === sourceItem.metadata ? item.count : 0
+      ),
+      0,
+    )
+    : sourceItem.count;
+  if (count !== null && count > available) {
+    throw new Error(`container_action: ${sourceItem.name ?? itemName} 数量不足，需要 ${count}，只有 ${available}`);
   }
-  if (count !== null && count > 1) {
-    // 数量拆分：只移动单个槽位时 count>1 且原槽位数量大于 count，
-    // mineflayer 没有直接的 split API，使用 moveSlotItem 移动整组并提示。
-  }
-  await b.moveSlotItem(from, to);
-  return { action, from_slot: from, to_slot: to };
+  const transferCount = count ?? available;
+  await b.transfer({
+    window: b.currentWindow!,
+    itemType: sourceItem.type,
+    metadata: sourceItem.metadata,
+    count: transferCount,
+    sourceStart: sourceByName ? sourceStart : from,
+    sourceEnd: sourceByName ? sourceEnd : from + 1,
+    destStart,
+    destEnd,
+  });
+  return {
+    action,
+    item: sourceItem.name ?? itemName,
+    count: transferCount,
+    from_slot: from,
+    source: { start: sourceByName ? sourceStart : from, end: sourceByName ? sourceEnd : from + 1 },
+    destination: { start: destStart, end: destEnd },
+  };
 };
 
 function toSlot(raw: unknown): number | null {
@@ -194,19 +229,6 @@ function toCount(raw: unknown): number | null {
   if (raw === undefined || raw === null || raw === '') return null;
   const n = typeof raw === 'number' ? raw : Number(raw);
   return Number.isInteger(n) && n > 0 ? n : null;
-}
-
-function findEmptySlot(
-  w: { slots?: Array<{ name?: string; displayName?: string; count?: number } | null>; inventoryStart?: number; inventoryEnd?: number; hotbarStart?: number },
-  start: number,
-  end: number,
-): number {
-  const slots = w.slots ?? [];
-  for (let i = start; i <= end && i < slots.length; i++) {
-    if (!slots[i]) return i;
-  }
-  // 找不到空格时放到快捷栏第 1 格
-  return 36;
 }
 
 function describeWindow(w: {

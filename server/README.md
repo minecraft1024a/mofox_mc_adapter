@@ -25,6 +25,9 @@ npm run build
 npm start
 ```
 
+需要 Node.js 22 或更高版本。当前依赖包含 `mineflayer`、
+`mineflayer-pathfinder` 和 `minecraft-data 3.112.0`。
+
 开发模式（自动重编译）：
 
 ```bash
@@ -70,21 +73,19 @@ JSON 文本帧，类型见 `src/types.ts`。简述：
 - `send_chat`
 - `rpc`（id + method + args）
 
-## 扩展 RPC（为未来工具调用预留）
+## 工具 RPC
 
-在 `src/index.ts` 的 `HANDLERS` 表中注册新的 `method` 即可。
-新增方法后，Python 端通过 `MCBridgeService.call_rpc(method, args)` 直接调用，
-无需修改协议层。
+工具处理器在 `src/tools/` 中实现并由 `src/tools/index.ts` 注册。除基础状态、
+移动、方块、实体和背包 RPC 外，bridge 还提供：
 
-示例：
+- `survival_action`：进食、钓鱼、重生。
+- `item_transfer`：精确槽位转移、点击和写书。
+- `workstation_action`：熔炉、附魔、铁砧、交易和通用窗口。
+- `advanced_entity_action`：精确实体交互、实体放置和载具控制。
+- `player_action`：鞘翅、视角、快捷栏和告示牌。
+- `observation_action`：准星、玩家、状态和计分板观察。
+- `communication_action`：聊天、私聊、补全、等待消息和资源包响应。
 
-```ts
-const HANDLERS: Record<string, RpcHandler> = {
-  // ... 已有方法
-  move_to: async (bot, args) => {
-    const { x, y, z } = args as { x: number; y: number; z: number };
-    // await bot.pathfinder.goto(...)  // 实际实现需装 mineflayer-pathfinder
-    return { arrived: true, x, y, z };
-  },
-};
-```
+Python 端通过 `MCBridgeService.call_rpc(method, args)` 调用，无需修改 WebSocket
+协议层。Java 26.2 的连接支持状态见
+[JAVA_26_2_COMPATIBILITY.md](../JAVA_26_2_COMPATIBILITY.md)。

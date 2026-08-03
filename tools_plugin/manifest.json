@@ -1,8 +1,8 @@
 {
     "name": "mc_tools",
     "display_name": "Minecraft 工具集",
-    "version": "1.0.0",
-    "description": "Minecraft 平台专属 LLM 工具集：跟随玩家、获取状态、查看背包、查看周围、破坏方块、前往坐标、合成物品。强依赖 mc_adapter 插件已加载。",
+    "version": "1.1.0",
+    "description": "Minecraft 平台专属 LLM 工具集：覆盖移动、采集、合成、生存、实体、容器、工作站、观察与通信操作。强依赖 mc_adapter 插件已加载。",
     "author": "MoFox Team",
     "dependencies": {
         "plugins": [],
@@ -64,6 +64,146 @@
             "component_type": "tool",
             "component_name": "craft_item",
             "description": "让 bot 合成指定物品，受 tools.craft_item.enabled 配置开关控制",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "attack_entity",
+            "description": "攻击指定实体",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "interact_entity",
+            "description": "右键、使用物品、骑乘或离开实体",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "activate_block",
+            "description": "激活门、按钮、拉杆等方块",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "use_item",
+            "description": "使用、释放或停止使用手持物品",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "place_block",
+            "description": "在参考方块表面放置手持方块",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "equip_item",
+            "description": "手持、穿戴或卸下背包物品",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "drop_item",
+            "description": "丢弃指定物品或物品组",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "set_controls",
+            "description": "控制移动、跳跃、冲刺和潜行按键",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "look_at",
+            "description": "看向指定坐标或实体",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "run_command",
+            "description": "执行具有权限的 Minecraft 命令",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "container_action",
+            "description": "打开、查看、存入和取出容器物品",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "sleep_action",
+            "description": "睡觉、醒来和查询睡眠状态",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "swing_arm",
+            "description": "挥动主手或副手",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "item_transfer",
+            "description": "精确转移窗口物品、点击槽位和写书",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "survival_action",
+            "description": "进食、钓鱼、重生和查询生存状态",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "advanced_entity_action",
+            "description": "实体精确交互、实体放置和载具控制",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "workstation_action",
+            "description": "熔炉、附魔、铁砧、交易和通用工作站操作",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "player_action",
+            "description": "鞘翅、绝对视角、快捷栏和告示牌动作",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "observation_action",
+            "description": "查询即时状态、准星、玩家、计分板和队伍",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "communication_action",
+            "description": "聊天、私聊、补全、等待消息和资源包响应",
             "dependencies": ["mc_adapter:service:mc_bridge"],
             "enabled": true
         }

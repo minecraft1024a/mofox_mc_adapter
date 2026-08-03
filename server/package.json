@@ -12,6 +12,7 @@
     "check": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "minecraft-data": "^3.112.0",
     "mineflayer": "^4.20.1",
     "mineflayer-pathfinder": "^2.4.5",
     "prismarine-nbt": "^2.8.0",
@@ -25,6 +26,6 @@
     "typescript": "^5.4.0"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.0.0"
   }
 }

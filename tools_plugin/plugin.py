@@ -47,9 +47,11 @@ from .config import MCToolsConfig
 from .context_injector import MinecraftChunkContextHandler
 from .tools import (
     ActivateBlockTool,
+    AdvancedEntityActionTool,
     AttackEntityTool,
     BreakBlockTool,
     ContainerActionTool,
+    CommunicationActionTool,
     CraftItemTool,
     DropItemTool,
     EquipItemTool,
@@ -58,14 +60,19 @@ from .tools import (
     GetSurroundingsTool,
     GotoPositionTool,
     InteractEntityTool,
+    ItemTransferTool,
     LookAtTool,
+    ObservationActionTool,
     PlaceBlockTool,
+    PlayerActionTool,
     RunCommandTool,
     SetControlsTool,
     SleepActionTool,
     SwingArmTool,
+    SurvivalActionTool,
     UseItemTool,
     ViewInventoryTool,
+    WorkstationActionTool,
 )
 
 logger = get_logger("mc_tools")
@@ -87,7 +94,7 @@ class MCToolsPlugin(BasePlugin):
         "使用物品、放置方块、装备物品、丢弃物品、按键控制、看向、"
         "执行命令、容器操作、睡觉、挥动手臂。强依赖 mc_adapter 插件已加载。"
     )
-    plugin_version: str = "1.0.0"
+    plugin_version: str = "1.1.0"
     plugin_author: str = "MoFox Team"
 
     configs: list[type] = [MCToolsConfig]
@@ -150,6 +157,20 @@ class MCToolsPlugin(BasePlugin):
             components.append(SleepActionTool)
         if config.tools.swing_arm.enabled:
             components.append(SwingArmTool)
+        if config.tools.item_transfer.enabled:
+            components.append(ItemTransferTool)
+        if config.tools.survival_action.enabled:
+            components.append(SurvivalActionTool)
+        if config.tools.advanced_entity_action.enabled:
+            components.append(AdvancedEntityActionTool)
+        if config.tools.workstation_action.enabled:
+            components.append(WorkstationActionTool)
+        if config.tools.player_action.enabled:
+            components.append(PlayerActionTool)
+        if config.tools.observation_action.enabled:
+            components.append(ObservationActionTool)
+        if config.tools.communication_action.enabled:
+            components.append(CommunicationActionTool)
         return components
 
     async def on_plugin_loaded(self) -> None:
@@ -198,6 +219,20 @@ class MCToolsPlugin(BasePlugin):
                 enabled_list.append("sleep_action")
             if config.tools.swing_arm.enabled:
                 enabled_list.append("swing_arm")
+            if config.tools.item_transfer.enabled:
+                enabled_list.append("item_transfer")
+            if config.tools.survival_action.enabled:
+                enabled_list.append("survival_action")
+            if config.tools.advanced_entity_action.enabled:
+                enabled_list.append("advanced_entity_action")
+            if config.tools.workstation_action.enabled:
+                enabled_list.append("workstation_action")
+            if config.tools.player_action.enabled:
+                enabled_list.append("player_action")
+            if config.tools.observation_action.enabled:
+                enabled_list.append("observation_action")
+            if config.tools.communication_action.enabled:
+                enabled_list.append("communication_action")
             context_status = "enabled" if config.context.enabled else "disabled"
             components_str = f", chunk_context={context_status}"
             if enabled_list:

@@ -30,9 +30,11 @@
 
 import type MCBot from '../bot.js';
 import { activateBlockHandler } from './activate_block.js';
+import { advancedEntityActionHandler } from './advanced_entity_action.js';
 import { attackEntityHandler } from './attack_entity.js';
 import { breakBlockHandler } from './break_block.js';
 import { containerActionHandler } from './container_action.js';
+import { communicationActionHandler } from './communication_action.js';
 import { craftItemHandler } from './craft_item.js';
 import { dropItemHandler } from './drop_item.js';
 import { equipItemHandler } from './equip_item.js';
@@ -41,14 +43,19 @@ import { getChunkContextHandler } from './get_chunk_context.js';
 import { getSurroundingsHandler } from './get_surroundings.js';
 import { gotoPositionHandler } from './goto_position.js';
 import { interactEntityHandler } from './interact_entity.js';
+import { itemTransferHandler } from './item_transfer.js';
 import { lookAtHandler } from './look_at.js';
+import { observationActionHandler } from './observation_action.js';
 import { placeBlockHandler } from './place_block.js';
+import { playerActionHandler } from './player_action.js';
 import { runCommandHandler } from './run_command.js';
 import { setControlsHandler } from './set_controls.js';
 import { sleepActionHandler } from './sleep_action.js';
 import { swingArmHandler } from './swing_arm.js';
+import { survivalActionHandler } from './survival_action.js';
 import { useItemHandler } from './use_item.js';
 import { viewInventoryHandler } from './view_inventory.js';
+import { workstationActionHandler } from './workstation_action.js';
 
 /** RPC 处理器类型：与 src/index.ts 中的 RpcHandler 等价。 */
 export type RpcHandler = (bot: MCBot, args: Record<string, unknown>) => Promise<unknown> | unknown;
@@ -72,6 +79,7 @@ export const TOOL_HANDLERS: Record<string, RpcHandler> = {
   // ---- 原版 MC 交互能力（左右键/交互/按键/命令）----
   attack_entity: attackEntityHandler,
   interact_entity: interactEntityHandler,
+  advanced_entity_action: advancedEntityActionHandler,
   activate_block: activateBlockHandler,
   use_item: useItemHandler,
   place_block: placeBlockHandler,
@@ -81,6 +89,12 @@ export const TOOL_HANDLERS: Record<string, RpcHandler> = {
   look_at: lookAtHandler,
   run_command: runCommandHandler,
   container_action: containerActionHandler,
+  item_transfer: itemTransferHandler,
+  workstation_action: workstationActionHandler,
   sleep_action: sleepActionHandler,
+  survival_action: survivalActionHandler,
+  player_action: playerActionHandler,
+  observation_action: observationActionHandler,
+  communication_action: communicationActionHandler,
   swing_arm: swingArmHandler,
 };

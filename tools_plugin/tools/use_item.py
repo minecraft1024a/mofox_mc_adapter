@@ -47,6 +47,7 @@ class UseItemTool(BaseTool):
         "- 'status'：查询当前手持物品（不执行动作）。\n\n"
         "【参数】\n"
         "- offhand：是否使用副手物品（默认 false，主手）。\n\n"
+        "- hold_ms：use 时蓄力多久后自动释放；适用于弓和 26.2 长矛。\n\n"
         "【使用时机】\n"
         "- 用户说「吃个面包」「喝药」「拉弓射箭」「扔末影珍珠」等时调用 use。\n"
         "- 手持物品由 equip_item 决定；手持为空时 use 一般无效果。\n\n"
@@ -63,12 +64,14 @@ class UseItemTool(BaseTool):
             str, "操作类型：'use'（使用）/ 'release'（松开）/ 'stop'（取消）/ 'status'（查询）"
         ] = "use",
         offhand: Annotated[bool, "是否使用副手物品（默认 false）"] = False,
+        hold_ms: Annotated[int, "use 蓄力后自动释放的毫秒数；0 表示持续使用"] = 0,
     ) -> tuple[Annotated[bool, "是否成功"], Annotated[str | dict, "返回结果"]]:
         """执行使用物品操作。
 
         Args:
             action: 操作类型。
             offhand: 是否副手。
+            hold_ms: 自动释放前的蓄力毫秒数。
 
         Returns:
             (是否成功, 结果)。
@@ -83,6 +86,8 @@ class UseItemTool(BaseTool):
         bridge_service: "MCBridgeService" = service  # type: ignore[assignment]
 
         args: dict[str, Any] = {"action": action_norm, "offhand": bool(offhand)}
+        if action_norm == "use" and hold_ms > 0:
+            args["hold_ms"] = min(60000, int(hold_ms))
 
         result = await bridge_service.call_rpc("use_item", args)
         status = result.get("status", "error")

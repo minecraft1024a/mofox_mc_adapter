@@ -160,3 +160,10 @@ export function parseBool(raw: unknown, def: boolean): boolean {
   }
   return def;
 }
+
+/** 将 bridge 出站数据编码为 JSON，64 位整数以十进制字符串传输。 */
+export function stringifyBridgeJson(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    typeof item === 'bigint' ? item.toString() : item,
+  );
+}

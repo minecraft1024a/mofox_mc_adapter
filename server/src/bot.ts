@@ -4,15 +4,6 @@ import type { BridgeConfig, BotStatus } from './types.js';
 import type { Entity } from 'prismarine-entity';
 
 /**
- * mineflayer-pathfinder 是否已注册到当前 bot。
- *
- * pathfinder 是 bot 级插件（通过 ``bot.loadPlugin`` 注册到原型上），
- * 重复 loadPlugin 不会报错但会重复绑定事件。这里用一个静态标志确保
- * 在整个进程生命周期内只 loadPlugin 一次。
- */
-let pathfinderPluginLoaded = false;
-
-/**
  * 跟随玩家的运行时状态。
  *
  * 跟随是一种"长任务"：调用一次 RPC 后，bot 会持续以 GoalFollow 跟随目标
@@ -337,11 +328,8 @@ export default class MCBot extends EventEmitter {
     );
     const bot = mineflayer.createBot(botOpts as BotOptions);
     this.bot = bot;
-    // 注册 pathfinder 插件：loadPlugin 在原型上挂载，全程只需一次。
-    if (!pathfinderPluginLoaded) {
-      bot.loadPlugin(pathfinder);
-      pathfinderPluginLoaded = true;
-    }
+    // 每次重连都会创建新的 Bot 实例，因此每个实例都必须加载一次插件。
+    bot.loadPlugin(pathfinder);
     // 缓存 pathfinder 工厂供后续调用使用（用于构造 Movements / GoalFollow）
     this._pathfinderNs = { Movements, goals };
     this.bindBotEvents(bot);

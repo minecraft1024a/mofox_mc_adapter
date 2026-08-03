@@ -4,6 +4,7 @@ import { readConfig } from './config.js';
 import { TOOL_HANDLERS, type RpcHandler } from './tools/index.js';
 import type { BridgeConfig, RpcRequestPayload, BridgeOutgoing } from './types.js';
 import type { WebSocket } from 'ws';
+import { stringifyBridgeJson } from './utils.js';
 
 /**
  * Bridge 主入口。
@@ -53,7 +54,7 @@ async function handleRpc(rpc: RpcRequestPayload, client: WebSocket | undefined, 
   const handler = HANDLERS[method];
   const respond = (payload: BridgeOutgoing): void => {
     if (!client) return;
-    try { client.send(JSON.stringify(payload)); } catch (e) { console.warn('[bridge] rpc_response 发送失败:', (e as Error).message); }
+    try { client.send(stringifyBridgeJson(payload)); } catch (e) { console.warn('[bridge] rpc_response 发送失败:', (e as Error).message); }
   };
   try {
     if (!handler) throw new Error(`未知 method: ${method}`);

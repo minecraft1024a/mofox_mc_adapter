@@ -10,7 +10,8 @@
  *            radius?: number }              // find_table 可选，默认 16
  *
  *   result:
- *     craft     -> {crafted: true, item_id, count, used_table, table_position?}
+ *     craft     -> {crafted: true, item_id, requested_count, count, recipe_count,
+ *                   used_table, table_position?}
  *     recipes   -> {item_id, recipes: [{requires_table, result:{id,count}, delta:[{id,count}]}]}
  *     find_table-> {found: bool, position?: {x,y,z,distance}}
  *
@@ -166,7 +167,9 @@ async function craftItemWithTable(
 ): Promise<{
   crafted: boolean;
   item_id: number;
+  requested_count: number;
   count: number;
+  recipe_count: number;
   used_table: boolean;
   table_position?: { x: number; y: number; z: number };
 }> {
@@ -180,11 +183,16 @@ async function craftItemWithTable(
   let pos: { x: number; y: number; z: number } | undefined;
 
   if (recipes.length > 0) {
-    await b.craft(recipes[0], count, undefined);
+    const recipe = recipes[0];
+    const outputPerRecipe = recipe.result.count ?? 1;
+    const recipeCount = Math.ceil(count / outputPerRecipe);
+    await b.craft(recipe, recipeCount, undefined);
     return {
       crafted: true,
       item_id: itemId,
-      count,
+      requested_count: count,
+      count: recipeCount * outputPerRecipe,
+      recipe_count: recipeCount,
       used_table: false,
     };
   }
@@ -218,13 +226,18 @@ async function craftItemWithTable(
     throw new Error('craft_item: 附近有工作台但无可用合成配方');
   }
 
-  await b.craft(tableRecipes[0], count, block);
+  const recipe = tableRecipes[0];
+  const outputPerRecipe = recipe.result.count ?? 1;
+  const recipeCount = Math.ceil(count / outputPerRecipe);
+  await b.craft(recipe, recipeCount, block);
   usedTable = true;
 
   return {
     crafted: true,
     item_id: itemId,
-    count,
+    requested_count: count,
+    count: recipeCount * outputPerRecipe,
+    recipe_count: recipeCount,
     used_table: usedTable,
     table_position: pos,
   };
