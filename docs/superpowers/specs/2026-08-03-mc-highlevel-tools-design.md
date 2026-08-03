@@ -1,5 +1,7 @@
 # MC 高层工具设计规格(四工具 + 中央调度器)
 
+> **状态:已实现**(实现见计划 [2026-08-03-mc-highlevel-tools](../plans/2026-08-03-mc-highlevel-tools.md),提交 be81057 之前的 7 个任务提交链)
+
 - 日期:2026-08-03
 - 状态:已批准(设计三节全部经用户确认)
 - 范围:`mofox_mc_adapter` 补齐 4 个缺失高层工具:`goto_nearest` / `collect_item` / `explore_area` / `do_task`
@@ -76,7 +78,7 @@
 | `no_target_found` | 搜索范围内找不到目标 |
 | `path_unreachable` | pathfinder 3 次重算仍无路径 |
 | `pickup_failed` | playerCollect 3s 未触发 + entityGone |
-| `cancelled_by_new_task` | 调度器抢占(仅内部) |
+| `cancelled_by_new_task` | 预留:未来支持同类型任务抢占(当前纯排队语义下不触发) |
 | `bot_disconnected` | bot 掉线 |
 | `interrupted_by_damage` | explore 受伤停止 |
 
