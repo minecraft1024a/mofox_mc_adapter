@@ -108,3 +108,29 @@ test('C6: 超时 → timeout', async () => {
   const st = await collectItemHandler(bot, { action: 'status' });
   assert.equal((st as any).stop_reason, 'timeout');
 });
+
+test('C7: 指定 item 时只走向匹配掉落物(忽略更近的非目标物品)', async () => {
+  const gotoCalls: { x: number; y: number; z: number }[] = [];
+  const bot = makeBot({ startGoto: (x: number, y: number, z: number) => { gotoCalls.push({ x, y, z }); } });
+  // stone 更近(距离≈1.4)、dirt 更远(距离≈7.1):指定 item='dirt' 应走向 dirt 而非最近的 stone
+  const stone = { uuid: 'd1', type: 'object', objectType: 'Item', position: { x: 1, y: 64, z: 1 }, metadata: { 8: { name: 'stone' } } };
+  const dirt = { uuid: 'd2', type: 'object', objectType: 'Item', position: { x: 5, y: 64, z: 5 }, metadata: { 8: { name: 'dirt' } } };
+  bot.bot.entities = { d1: stone, d2: dirt };
+  await collectItemHandler(bot, { action: 'collect', item: 'dirt', max_distance: 8, max_items: 5, _timeout_ms: 400 });
+  await new Promise(r => setTimeout(r, 50));
+  assert.ok(gotoCalls.length >= 1, '应已发起一次走向目标');
+  assert.deepEqual(gotoCalls[0], { x: 5, y: 64, z: 5 });
+});
+
+test('C8: max_distance 过滤超距掉落物 → no_target_found 且不走向', async () => {
+  const gotoCalls: { x: number; y: number; z: number }[] = [];
+  const bot = makeBot({ startGoto: (x: number, y: number, z: number) => { gotoCalls.push({ x, y, z }); } });
+  // 唯一掉落物在 (10,64,0),距离 self(0,64,0) 为 10 > max_distance=5:应整体过滤 → 无目标
+  const far = { uuid: 'd1', type: 'object', objectType: 'Item', position: { x: 10, y: 64, z: 0 }, metadata: { 8: { name: 'dirt' } } };
+  bot.bot.entities = { d1: far };
+  await collectItemHandler(bot, { action: 'collect', item: 'dirt', max_distance: 5, max_items: 5, _timeout_ms: 400 });
+  await new Promise(r => setTimeout(r, 50));
+  const st = await collectItemHandler(bot, { action: 'status' });
+  assert.equal((st as any).stop_reason, 'no_target_found');
+  assert.equal(gotoCalls.length, 0, '超距掉落物不应被作为目标');
+});

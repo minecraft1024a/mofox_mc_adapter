@@ -481,6 +481,11 @@ export default class MCBot extends EventEmitter {
 
     bot.on('end', () => {
       console.log('[bot] 连接结束');
+      // 先取消全部调度任务并清空队列(bot_disconnected):运行中的 collect/do_task/
+      // explore 主循环通过 onCancel/finish 收口,避免 mf 置 null 后下一轮访问抛错
+      // 导致 unhandledRejection 终止进程。必须在 this.bot = null 之前执行,
+      // 保证 onCancel 清理时仍可访问 mf。
+      this._taskScheduler.disconnect();
       this.bot = null;
       this.hasSpawned = false;
       this.emit('self_disconnected', { reason: 'end', timestamp: Date.now() });

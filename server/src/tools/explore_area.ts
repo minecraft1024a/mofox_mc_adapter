@@ -9,6 +9,8 @@ interface ExploreState {
   visited: number;
   center: { x: number; z: number } | null;
   startTs: number;
+  /** 任务收尾钩子:runExplore 内赋值,供 onCancel(手动 stop)结束主循环。 */
+  finish?: (reason: TaskStopReason) => void;
 }
 
 interface ExploreOptions {
@@ -55,6 +57,8 @@ export const exploreAreaHandler: RpcHandler = async (bot: MCBot, args) => {
   const handle = bot.enqueueTask({
     type: 'explore_area',
     run: () => runExplore(bot, { center: { x: cx, z: cz }, radius, durationMs, autoStop, rng }),
+    // 手动 stop(cancelTask) 时必须结束主循环,否则 cancel 后循环永续(zombie 继续 startGoto)
+    onCancel: () => { (bot as unknown as { _exploreState?: ExploreState })._exploreState?.finish?.('manual'); },
   });
   return {
     task_id: handle.taskId,
@@ -92,6 +96,7 @@ async function runExplore(bot: MCBot, opts: ExploreOptions): Promise<TaskStopRea
   };
 
   mf.on('health', onHealth);
+  state.finish = finish; // 挂到 state 供 onCancel 调用(手动 stop 结束主循环)
   timer = setTimeout(() => finish('timeout'), opts.durationMs);
 
   // 主循环:半径内均匀随机选点,到达(completed)才计数,不可达不计数继续下一轮

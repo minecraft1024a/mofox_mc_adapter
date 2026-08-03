@@ -124,9 +124,20 @@ async function runCollect(
   void (async () => {
     while (!finished) {
       // mineflayer Entity 与 DropEntity 结构兼容,仅 uuid 可选性不同,过滤后断言收窄
-      const drops = Object.values(mf.entities ?? {}).filter((e: any) =>
-        e && e.type === 'object' && e.objectType === 'Item' && !state.excluded.has(e.uuid)) as DropEntity[];
-      const target = findNearest(drops, mf.entity?.position);
+      const selfPos = mf.entity?.position;
+      const drops = Object.values(mf.entities ?? {}).filter((e: any) => {
+        if (!e || e.type !== 'object' || e.objectType !== 'Item') return false;
+        if (state.excluded.has(e.uuid)) return false;
+        const name = itemName(e as DropEntity);
+        if (item && name !== item) return false; // 指定 item 时按名过滤,避免走向非目标物品
+        if (selfPos) {
+          const dx = e.position.x - selfPos.x;
+          const dz = e.position.z - selfPos.z;
+          if (Math.hypot(dx, dz) > maxDistance) return false; // max_distance 距离过滤
+        }
+        return true;
+      }) as DropEntity[];
+      const target = findNearest(drops, selfPos);
       if (!target) {
         if (state.collected.length === 0 && state.failed.length === 0) { finish('no_target_found'); return; }
         await sleep(500); continue;

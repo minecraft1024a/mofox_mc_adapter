@@ -16,23 +16,35 @@ class FakeBot extends EventEmitter {
 function makeBot(overrides: Record<string, unknown> = {}) {
   const fb = new FakeBot();
   let running: any = null;
+  let currentTask: any = null;
+  const gotoCalls: { x: number; y: number; z: number }[] = [];
   const bot = new EventEmitter() as unknown as MCBot & { bot: FakeBot };
   Object.assign(bot, {
     bot: fb,
     isOnline: () => true,
     getTaskSchedulerStatus: () => ({ running: running ? { ...running } : null, queue: [] }),
     enqueueTask: (t: any) => {
+      currentTask = t;
       const handle = { taskId: 1, type: t.type, status: 'running', stopReason: '' as any };
       running = handle;
       void (async () => { const r = await t.run(); handle.stopReason = r; handle.status = 'finished'; })();
       return handle;
     },
-    cancelTask: () => {},
-    startGoto: () => {},
+    // cancelTask(-1): 模拟 TaskScheduler.finishRunning 的停止语义(标记 stopReason + 触发 onCancel);
+    // running 槽保留供 status 读取 stop_reason(同 enqueueTask 的 handle 常驻模式)
+    cancelTask: (taskId: number, reason: string) => {
+      if (taskId === -1 && running) {
+        running.stopReason = reason;
+        running.status = 'finished';
+        currentTask?.onCancel?.();
+      }
+    },
+    startGoto: (x: number, y: number, z: number) => { gotoCalls.push({ x, y, z }); },
     getGotoState: () => ({ active: false, lastStopReason: 'goal_reached' }),
   });
   if (overrides.entity) fb.entity = overrides.entity as any; // fb 侧字段(实体/血量)单独应用
   if (overrides.health) fb.health = overrides.health as number;
+  (bot as unknown as Record<string, unknown>).gotoCalls = gotoCalls;
   return bot as MCBot & { bot: FakeBot };
 }
 
@@ -91,4 +103,21 @@ test('D6: RNG 注入选点在半径内', async () => {
   const st = await exploreAreaHandler(bot, { action: 'status' });
   assert.ok(rngCalls >= 1);
   assert.equal((st as any).center.x, 100); // 有效中心:显式 center_x 直通(start 返回不可能是 NaN)
+});
+
+test('D7: 手动 stop → 主循环立即停止且 stop_reason=manual', async () => {
+  const bot = makeBot();
+  await exploreAreaHandler(bot, { action: 'start', radius: 16, duration_seconds: 60, _duration_ms: 1500, _rng: () => 0.5 });
+  await new Promise(r => setTimeout(r, 50)); // 等 run 启动进入主循环
+  const gotoCalls = (bot as any).gotoCalls as { x: number; y: number; z: number }[];
+  const callsBefore = gotoCalls.length;
+  assert.ok(callsBefore >= 1, '主循环应已启动(startGoto 至少 1 次)');
+  const res = await exploreAreaHandler(bot, { action: 'stop' });
+  assert.equal((res as any).stop_reason, 'manual');
+  // 等待超过 waitGotoDone 的 500ms 轮询周期:若 onCancel 未生效,主循环会在 await
+  // 返回后继续 startGoto,计数增长(zombie);修复后 finished=true 直接退出循环
+  await new Promise(r => setTimeout(r, 650));
+  assert.equal(gotoCalls.length, callsBefore, 'stop 后主循环应停止,不再发起新的 startGoto');
+  const st = await exploreAreaHandler(bot, { action: 'status' });
+  assert.equal((st as any).stop_reason, 'manual');
 });
