@@ -33,6 +33,7 @@ import { activateBlockHandler } from './activate_block.js';
 import { advancedEntityActionHandler } from './advanced_entity_action.js';
 import { attackEntityHandler } from './attack_entity.js';
 import { breakBlockHandler } from './break_block.js';
+import { collectItemHandler } from './collect_item.js';
 import { containerActionHandler } from './container_action.js';
 import { communicationActionHandler } from './communication_action.js';
 import { craftItemHandler } from './craft_item.js';
@@ -78,6 +79,7 @@ export const TOOL_HANDLERS: Record<string, RpcHandler> = {
   break_block: breakBlockHandler,
   goto_position: gotoPositionHandler,
   goto_nearest: gotoNearestHandler,
+  collect_item: collectItemHandler,
   // ---- 调度器状态诊断（仅供 Python 端使用，不暴露给 LLM）----
   task_scheduler_status: taskSchedulerStatusHandler,
   craft_item: craftItemHandler,
