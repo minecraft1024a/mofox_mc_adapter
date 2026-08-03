@@ -32,7 +32,7 @@
   - `type TaskStopReason = 'completed' | 'manual' | 'timeout' | 'no_target_found' | 'path_unreachable' | 'pickup_failed' | 'cancelled_by_new_task' | 'bot_disconnected' | 'interrupted_by_damage'`
   - `interface TaskHandle { taskId: number; type: string; status: 'queued' | 'running' | 'finished'; stopReason: TaskStopReason | ''; replace(previousTaskId: number | null): void }`(replace 用于返回被替换的旧任务)
   - `class TaskScheduler { enqueue(task: { type: string; run: () => Promise<TaskStopReason>; onCancel?: () => void }): TaskHandle; cancel(taskId: number, reason: TaskStopReason): void; getStatus(): { running: TaskHandle | null; queue: TaskHandle[] }; disconnect(): void }`
-- 语义(设计一):FIFO 队列;已有 running 时 enqueue 的新任务**立即取消 running**(`cancelled_by_new_task`),随后自己成为 running(替换语义);`cancel(queued)` 仅移出队列;`disconnect()` 取消全部并清空队列(running 记 `bot_disconnected`),不自动启动剩余。
+- 语义(设计一,已裁决「纯排队语义」):FIFO 队列;已有 running 时 enqueue 的新任务**进入队列排队,不抢占**;running 完成或取消后自动启动队列下一个;`cancel(queued)` 仅移出队列;`cancel(running)`/stop 停止当前并**立即启动下一个**;`disconnect()` 取消全部并清空队列(running 记 `bot_disconnected`),不自动启动剩余。`cancelled_by_new_task` 保留在枚举中,标注「预留」(排队语义下不触发)。
 
 - [ ] **Step 1: 写失败测试** `server/test/task_scheduler.test.ts`(A1-A7)
 
@@ -50,15 +50,15 @@ test('A1: 空队列 enqueue 后立即进入 running', async () => {
   assert.equal(t.status, 'running');
 });
 
-test('A2: 已有 running 时 enqueue 的新任务立即替换 running', async () => {
+test('A2: 已有 running 时新任务排队,不抢占', async () => {
   const s = new TaskScheduler();
   let cancelled = '';
   const t1 = s.enqueue({ type: 'goto', run: () => new Promise<TaskStopReason>(() => {}), onCancel: () => { cancelled = 't1'; } });
   const t2 = s.enqueue({ type: 'collect', run: ok });
-  assert.equal(t1.status, 'finished');
-  assert.equal(t1.stopReason, 'cancelled_by_new_task');
-  assert.equal(cancelled, 't1');
-  assert.equal(s.getStatus().running?.taskId, t2.taskId);
+  assert.equal(t1.status, 'running');
+  assert.equal(t2.status, 'queued');
+  assert.equal(s.getStatus().queue.length, 1);
+  assert.equal(cancelled, '');
 });
 
 test('A3: running 完成后自动启动 queue 中的下一个', async () => {
@@ -76,20 +76,25 @@ test('A4: cancel(running) 停止当前并启动下一个', async () => {
   const s = new TaskScheduler();
   const t1 = s.enqueue({ type: 'a', run: () => new Promise<TaskStopReason>(() => {}) });
   const t2 = s.enqueue({ type: 'b', run: ok });
-  // 注意:替换语义下 t1 已被 t2 替换;这里测试直接 cancel running
-  s.cancel(t2.taskId, 'manual');
-  assert.equal(t2.stopReason, 'manual');
-  assert.equal(s.getStatus().running, null);
+  assert.equal(s.getStatus().running?.taskId, t1.taskId);
+  assert.equal(t2.status, 'queued');
+  s.cancel(t1.taskId, 'manual');
+  assert.equal(t1.stopReason, 'manual');
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(t2.status, 'running');
+  assert.equal(s.getStatus().running?.taskId, t2.taskId);
 });
 
 test('A5: cancel(queued) 仅移出队列,不影响 running', async () => {
   const s = new TaskScheduler();
-  s.enqueue({ type: 'a', run: () => new Promise<TaskStopReason>(() => {}) });
+  const t1 = s.enqueue({ type: 'a', run: () => new Promise<TaskStopReason>(() => {}) });
   const t2 = s.enqueue({ type: 'b', run: ok });
   const t3 = s.enqueue({ type: 'c', run: ok });
   s.cancel(t3.taskId, 'manual');
+  assert.equal(s.getStatus().running?.taskId, t1.taskId);
+  assert.equal(t3.stopReason, 'manual');
   assert.equal(s.getStatus().queue.length, 1);
-  assert.equal(s.getStatus().running?.taskId, t2.taskId);
+  assert.equal(s.getStatus().queue[0].taskId, t2.taskId);
 });
 
 test('A6: disconnect 取消全部且不启动剩余', async () => {
@@ -131,7 +136,7 @@ export type TaskStopReason =
   | 'no_target_found'
   | 'path_unreachable'
   | 'pickup_failed'
-  | 'cancelled_by_new_task'
+  | 'cancelled_by_new_task' // 预留:未来支持同类型任务抢占;当前排队语义下不触发
   | 'bot_disconnected'
   | 'interrupted_by_damage';
 
@@ -151,11 +156,10 @@ interface InternalTask extends TaskHandle {
 /**
  * 中央 FIFO 任务调度器:统一管理所有移动类长任务。
  *
- * 语义:
- * - 至多一个 running;新任务入队时立即取消 running(`cancelled_by_new_task`)
- *   并自己成为 running(替换语义,stop-current-start-next)。
- * - cancel(queued) 仅移出队列;cancel(running) 标记原因并启动下一个。
- * - disconnect() 取消全部并清空队列,不重放。
+ * 语义(纯排队,2026-08-03 裁决):
+ * - 至多一个 running;新任务入队时若有 running 则排队,不抢占。
+ * - running 完成/取消后自动启动队列中的下一个(cancel(running) = 停止当前并立即启动下一项)。
+ * - cancel(queued) 仅移出队列;disconnect() 取消全部并清空队列,不重放。
  */
 export class TaskScheduler {
   private queue: InternalTask[] = [];
@@ -176,11 +180,12 @@ export class TaskScheduler {
       onCancel: task.onCancel,
     };
     if (this.running) {
-      this.finishRunning('cancelled_by_new_task');
+      this.queue.push(item);
+    } else {
+      this.running = item;
+      item.status = 'running';
+      void this.execute(item);
     }
-    this.running = item;
-    item.status = 'running';
-    void this.execute(item);
     return item;
   }
 
@@ -206,13 +211,13 @@ export class TaskScheduler {
   }
 
   disconnect(): void {
-    if (this.running) this.finishRunning('bot_disconnected');
     for (const t of this.queue) {
       t.status = 'finished';
       t.stopReason = 'bot_disconnected';
       t.onCancel?.();
     }
     this.queue = [];
+    if (this.running) this.finishRunning('bot_disconnected'); // queue 已空,不会重放
   }
 
   private finishRunning(reason: TaskStopReason): void {
@@ -222,10 +227,8 @@ export class TaskScheduler {
     item.stopReason = reason;
     item.onCancel?.();
     this.running = null;
-    // 替换语义:被取消后不再启动下一个(新任务已接管 running 槽)
-    if (reason !== 'cancelled_by_new_task') {
-      this.startNext();
-    }
+    // 停止当前并立即启动下一项
+    this.startNext();
   }
 
   private startNext(): void {
@@ -423,7 +426,7 @@ test('B4: 找不到返回 no_target_found', async () => {
   assert.equal((res as any).stop_reason, 'no_target_found');
 });
 
-test('B5: 调度器替换语义(replaced=true)', async () => {
+test('B5: 前置任务存在时 replaced=true', async () => {
   const bot = makeBot({});
   const first = await gotoNearestHandler(bot, { action: 'goto', target: 'iron_ore' });
   const second = await gotoNearestHandler(bot, { action: 'goto', target: 'cow' });
@@ -475,7 +478,7 @@ export const gotoNearestHandler: RpcHandler = async (bot: MCBot, args) => {
   const range = clamp(Number(args?.range), 0, 8, 2);
   const maxDistance = clamp(Number(args?.max_distance), 8, 128, 64);
 
-  // 调度器:替换当前任务并返回 previous
+  // 调度器:入队(若已有任务在跑则排队)并返回前置任务信息
   const st0 = bot.getTaskSchedulerStatus();
   const handle = bot.enqueueTask({
     type: 'goto_nearest',
@@ -483,7 +486,7 @@ export const gotoNearestHandler: RpcHandler = async (bot: MCBot, args) => {
   });
   return {
     task_id: handle.taskId,
-    replaced: st0.running != null,
+    replaced: st0.running != null || st0.queue.length > 0,
     previous_task_id: st0.running?.taskId ?? null,
     going: true,
     target: { name: target, kind: kind || 'auto', x: null, y: null, z: null, distance: null },
@@ -721,7 +724,7 @@ export const collectItemHandler: RpcHandler = async (bot: MCBot, args) => {
   });
   return {
     task_id: handle.taskId,
-    replaced: st0.running != null,
+    replaced: st0.running != null || st0.queue.length > 0,
     previous_task_id: st0.running?.taskId ?? null,
     collecting: true,
     item,
@@ -920,7 +923,7 @@ export const exploreAreaHandler: RpcHandler = async (bot: MCBot, args) => {
     type: 'explore_area',
     run: () => runExplore(bot, { centerX, centerZ, useCurrent, radius, durationMs, autoStop, rng }),
   });
-  return { task_id: handle.taskId, replaced: st0.running != null, previous_task_id: st0.running?.taskId ?? null, exploring: true, center: { x: centerX, z: centerZ }, radius, duration_seconds: durationMs / 1000 };
+  return { task_id: handle.taskId, replaced: st0.running != null || st0.queue.length > 0, previous_task_id: st0.running?.taskId ?? null, exploring: true, center: { x: centerX, z: centerZ }, radius, duration_seconds: durationMs / 1000 };
 };
 
 async function runExplore(bot: MCBot, opts: any): Promise<TaskStopReason> {
@@ -1096,7 +1099,7 @@ export const doTaskHandler: RpcHandler = async (bot: MCBot, args) => {
     run: () => runDoTask(bot, target, count, timeoutMs),
     onCancel: () => { bot.bot?.stopDigging?.().catch?.(() => {}); },
   });
-  return { task_id: handle.taskId, replaced: st0.running != null, previous_task_id: st0.running?.taskId ?? null, running: true, target, count, max_time: maxTimeMs / 1000 };
+  return { task_id: handle.taskId, replaced: st0.running != null || st0.queue.length > 0, previous_task_id: st0.running?.taskId ?? null, running: true, target, count, max_time: maxTimeMs / 1000 };
 };
 
 async function runDoTask(bot: MCBot, target: string, count: number, timeoutMs: number): Promise<TaskStopReason> {

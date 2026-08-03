@@ -25,7 +25,8 @@
 在 `server/src/bot.ts` 新增 `TaskScheduler`,统一接管所有移动类长任务的串行执行:
 
 - **FIFO 队列**:`task_id`(自增)、`queue`、`running` 单任务槽。
-- **stop-current-start-next**:新任务入队时,若已有 running,立即取消 running(标记 `cancelled_by_new_task`)并启动新任务。
+- **纯排队(2026-08-03 裁决)**:新任务入队时,若已有 running,则进入队列排队,**不抢占**;running 完成或取消后自动启动队列中的下一个。
+- **stop 语义**:`cancel(running)` / stop action 停止当前任务并**立即启动队列中的下一个**(停止当前并立即启动下一项)。
 - **disconnect 清空**:bot 掉线时取消全部(running 标记 `bot_disconnected`),队列清空,**不重放**。
 - **接入点**:`startGoto` / `startFollowing` 改为通过调度器执行;新增任务类型 `goto_nearest` / `collect_item` / `explore_area` / `do_task` 也走调度器。
 - **统一接口**:
