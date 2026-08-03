@@ -60,11 +60,11 @@ Mineflayer 已支持连接 Java 26.2 服务器。
 | `goto_nearest` | goto/stop/status | 寻路目标为方块或实体,与 26.2 协议无关 |
 | `collect_item` | collect/stop/status | 依赖 playerCollect 事件(协议包) |
 | `explore_area` | start/stop/status | 随机探索点由 pathfinder 寻路 |
-| `do_task` | start/stop/status | 挖掘依赖 diggingCompleted/diggingAborted(协议包) |
+| `do_task` | start/stop/status | 挖掘计数依赖 diggingCompleted(协议包),挖掘中止不计 |
 
 - 同一时刻只有一个任务在运行(纯 FIFO 排队);`stop` 停止当前任务并立即
   启动队列中的下一个;`cancel` 仅移除未开始的任务。
-- 任务取消/结束时 `bot quit`/掉线会以 `bot_disconnected` 终止所有任务。
+- `quit()` 时调度器以 `bot_disconnected` 终止运行中任务并清空队列;意外掉线('end')仅 goto/explore 经 waitGotoDone 以 `bot_disconnected` 结束,collect/do_task 依靠各自超时兜底。
 - 26.2 连接阻塞器与既有工具相同:仍需
   `require('minecraft-data')('26.2') !== null` 验证通过后才能实机验证
   上述事件在新协议版本下的行为。
