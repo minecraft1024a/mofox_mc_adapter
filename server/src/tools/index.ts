@@ -37,6 +37,7 @@ import { collectItemHandler } from './collect_item.js';
 import { containerActionHandler } from './container_action.js';
 import { communicationActionHandler } from './communication_action.js';
 import { craftItemHandler } from './craft_item.js';
+import { doTaskHandler } from './do_task.js';
 import { dropItemHandler } from './drop_item.js';
 import { equipItemHandler } from './equip_item.js';
 import { exploreAreaHandler } from './explore_area.js';
@@ -80,7 +81,10 @@ export const TOOL_HANDLERS: Record<string, RpcHandler> = {
   break_block: breakBlockHandler,
   goto_position: gotoPositionHandler,
   goto_nearest: gotoNearestHandler,
-  collect_item: collectItemHandler,  explore_area: exploreAreaHandler,  // ---- 调度器状态诊断（仅供 Python 端使用，不暴露给 LLM）----
+  collect_item: collectItemHandler,
+  explore_area: exploreAreaHandler,
+  do_task: doTaskHandler,
+  // ---- 调度器状态诊断（仅供 Python 端使用，不暴露给 LLM）----
   task_scheduler_status: taskSchedulerStatusHandler,
   craft_item: craftItemHandler,
   // ---- 原版 MC 交互能力（左右键/交互/按键/命令）----
