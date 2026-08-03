@@ -1,0 +1,51 @@
+{
+  "name": "mc_chatter",
+  "version": "1.0.0",
+  "description": "Minecraft 专属聊天器：复用 NDFC 会话逻辑，每轮自动注入区块上下文 system reminder；重新实现 send_text 走 send_api；预处理自动放行 MC 平台消息。强依赖 mc_adapter 与 neo_default_chatter 插件已加载。",
+  "author": "MoFox Team",
+  "dependencies": {
+    "plugins": ["mc_adapter", "neo_default_chatter"],
+    "components": [
+      "mc_adapter:service:mc_bridge",
+      "neo_default_chatter:service:chat_core"
+    ]
+  },
+  "include": [
+    {
+      "component_type": "chatter",
+      "component_name": "mc_chatter",
+      "description": "Minecraft 平台专属聊天器：复用 NDFC ConversationSession，每轮循环顶部刷新区块上下文 reminder，仅在 minecraft 平台可用",
+      "dependencies": ["neo_default_chatter:service:chat_core"],
+      "enabled": true
+    },
+    {
+      "component_type": "action",
+      "component_name": "send_text",
+      "description": "MC 平台 send_text：通过 send_api.send_text 走适配器出站路径发送纯文本，chatter_allow=mc_chatter",
+      "dependencies": [],
+      "enabled": true
+    },
+    {
+      "component_type": "event_handler",
+      "component_name": "mc_preprocess_bypass",
+      "description": "订阅 neo_default_chatter:preprocess，MC 平台消息直接放行跳过概率门与 sub_agent 判定，weight=3",
+      "dependencies": [],
+      "enabled": true
+    }
+  ],
+  "entry_point": "plugin.py",
+  "api_version": {
+    "event_api": "1.0.0",
+    "llm_api": "1.0.0",
+    "send_api": "1.0.0",
+    "prompt_api": "1.0.0",
+    "stream_api": "1.0.0",
+    "log_api": "1.0.0",
+    "adapter_api": "1.0.0",
+    "message_api": "1.0.0",
+    "service_api": "1.0.0"
+  },
+  "min_core_version": "1.2.0-rc.2",
+  "python_dependencies": [],
+  "dependencies_required": true
+}

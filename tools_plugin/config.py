@@ -12,6 +12,9 @@
 - 所有工具类 ``associated_platforms = ["minecraft"]``，仅 MC 平台聊天流可用。
 - 本插件**强依赖** ``mc_adapter`` 插件已加载并就绪；否则所有工具调用
   会返回 "MC bridge 服务未就绪" 错误。
+
+原 ``context`` 节（区块上下文快照）已迁移到独立插件 ``mc_chatter`` 的
+``context`` 节，由 ``MCChatter`` 通过 stream 私有 system reminder 注入。
 """
 
 from __future__ import annotations
@@ -48,47 +51,6 @@ class MCToolsConfig(BaseConfig):
             label="配置版本",
             disabled=True,
             tag="general",
-        )
-
-    @config_section("context", title="区块上下文", tag="context")
-    class ContextSection(SectionBase):
-        """每次 Minecraft LLM 请求的当前区块快照配置。"""
-
-        enabled: bool = Field(
-            default=True,
-            description="是否在每次 Minecraft LLM 请求前注入 bot 当前区块摘要",
-            label="启用区块上下文",
-            tag="context",
-        )
-        cache_ttl_seconds: float = Field(
-            default=5.0,
-            description="同一区块方块扫描的缓存秒数；坐标和实体仍每次实时读取",
-            label="方块扫描缓存秒数",
-            tag="context",
-        )
-        max_block_types: int = Field(
-            default=16,
-            description="每次上下文最多列出的主要方块种类数",
-            label="主要方块种类上限",
-            tag="context",
-        )
-        max_notable_blocks: int = Field(
-            default=16,
-            description="每次上下文最多列出的最近资源或设施种类数",
-            label="显著方块上限",
-            tag="context",
-        )
-        rpc_timeout_seconds: float = Field(
-            default=8.0,
-            description="读取区块上下文 RPC 的超时秒数；失败时不阻断 LLM 请求",
-            label="读取超时秒数",
-            tag="context",
-        )
-        structure_scan_radius_chunks: int = Field(
-            default=4,
-            description="原版结构附近扫描半径（区块）；需要配置 bridge 的 minecraft.world_path",
-            label="结构扫描半径（区块）",
-            tag="context",
         )
 
     @config_section("tools", title="工具开关", tag="tool")
@@ -513,5 +475,4 @@ class MCToolsConfig(BaseConfig):
         )
 
     plugin: PluginSection = Field(default_factory=PluginSection)
-    context: ContextSection = Field(default_factory=ContextSection)
     tools: ToolsSection = Field(default_factory=ToolsSection)
