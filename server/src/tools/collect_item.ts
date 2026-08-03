@@ -3,6 +3,7 @@ import type { Bot } from 'mineflayer';
 import type MCBot from '../bot.js';
 import type { RpcHandler } from './index.js';
 import type { TaskStopReason } from '../task_scheduler.js';
+import { clampNum } from './goto_utils.js';
 
 interface DropEntity {
   uuid: string;
@@ -66,11 +67,6 @@ export const collectItemHandler: RpcHandler = async (bot: MCBot, args) => {
     max_items: maxItems,
   };
 };
-
-function clampNum(v: unknown, min: number, max: number, dflt: number): number {
-  const n = Number(v);
-  return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.floor(n))) : dflt;
-}
 
 /** 任务体:注册事件监听 → 主循环找最近掉落物走近 → 由 finish 单点收尾。 */
 async function runCollect(
