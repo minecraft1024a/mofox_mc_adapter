@@ -1,8 +1,8 @@
 {
     "name": "mc_tools",
     "display_name": "Minecraft 工具集",
-    "version": "1.1.0",
-    "description": "Minecraft 平台专属 LLM 工具集：覆盖移动、采集、合成、生存、实体、容器、工作站、观察与通信操作。强依赖 mc_adapter 插件已加载。",
+    "version": "1.2.0",
+    "description": "Minecraft 平台专属 LLM 工具集：覆盖移动、采集、合成、生存、实体、容器、工作站、观察与通信操作。强依赖 mc_adapter 插件已加载。区块上下文注入已迁移到 mc_chatter 插件。",
     "author": "MoFox Team",
     "dependencies": {
         "plugins": [],
@@ -11,13 +11,6 @@
         ]
     },
     "include": [
-        {
-            "component_type": "event_handler",
-            "component_name": "minecraft_chunk_context",
-            "description": "在每次 Minecraft LLM 请求前注入 bot 当前区块的方块、实体、生物群系与可观察特征摘要",
-            "dependencies": ["mc_adapter:service:mc_bridge"],
-            "enabled": true
-        },
         {
             "component_type": "tool",
             "component_name": "follow_player",

@@ -356,3 +356,4 @@ depends-data/pinyin_dict.json
 /node_modules/
 server/node_modules/
 client/__pycache__/
+config.json

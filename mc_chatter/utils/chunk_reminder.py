@@ -1,135 +1,135 @@
-"""将 Minecraft 当前区块快照注入每次 LLM 请求。"""
+"""区块上下文 → stream 私有 system reminder 转换器。
+
+本模块把原 ``mc_tools.context_injector.MinecraftChunkContextHandler`` 的
+「在 BEFORE_LLM_REQUEST 直接插入 payload」改写为「写入 stream 私有 reminder
+bucket」，让 NDFC chatter 通过 ``create_request(with_reminder="actor")``
+自动拾取，无需修改会话逻辑。
+
+调用链：
+
+1. ``MCChatter`` 在每次会话循环顶部调用 :func:`refresh_chunk_reminder`。
+2. 本模块通过 ``service_api.get_service("mc_adapter:service:mc_bridge")``
+   软查找 bridge 服务，调用 ``get_chunk_context`` RPC。
+3. 把返回数据格式化为文本，通过 ``prompt_api.add_stream_reminder`` 写入
+   ``stream:{stream_id}:actor`` 私有 bucket（name 固定为
+   ``minecraft_chunk_context``，每次覆盖）。
+4. NDFC ``create_request(with_reminder="actor")`` 时自动拾取全局 + 流私有
+   两个 actor bucket，区块上下文随之进入 LLM payload。
+
+设计要点：
+
+- **不订阅 BEFORE_LLM_REQUEST**：原 handler 在 LLM 请求前直接插 payload，
+  与 NDFC 多轮工具调用复用 payloads 的机制冲突（需要先移除旧快照再注入）。
+  改用 reminder 存储后，bucket 内只保留最新一份，NDFC 每轮 create_request
+  自然拾取最新内容，无需手动清理。
+- **失败不阻断会话**：bridge 未就绪 / RPC 失败 / 数据异常时只写 DEBUG 日志，
+  reminder 不更新（保留上一次内容或为空），会话照常进行。
+- **格式化逻辑与原 handler 完全一致**：``_format_chunk_context`` 及其辅助
+  函数从 ``context_injector.py`` 原样迁移，保证 LLM 看到的上下文形态不变。
+"""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from src.app.plugin_system.api import service_api, stream_api
-from src.core.components.base import BaseEventHandler
-from src.core.components.types import EventType
-from src.kernel.event import EventDecision
-from src.kernel.llm import LLMPayload, ROLE, Text
-from src.kernel.logger import get_logger
-
-from .config import MCToolsConfig
+from src.app.plugin_system.api import service_api
+from src.app.plugin_system.api.log_api import get_logger
+from src.app.plugin_system.api.prompt_api import add_stream_reminder
 
 if TYPE_CHECKING:
     from mc_adapter.bridge_service import MCBridgeService
 
-logger = get_logger("mc_tools.context")
+    from ..config import MCChatterConfig
 
+logger = get_logger("mc_chatter.context")
+
+#: 本插件依赖的 bridge 服务签名。
 _BRIDGE_SERVICE_SIGNATURE = "mc_adapter:service:mc_bridge"
+
+#: reminder bucket 名称。NDFC chatter ``create_request(with_reminder="actor")``
+#: 时会同时拾取全局 ``actor`` bucket 和 ``stream:{stream_id}:actor`` 私有 bucket，
+#: 本模块写入后者，避免污染其他聊天流。
+_REMINDER_BUCKET = "actor"
+
+#: reminder name。每次覆盖同一 name，保证 bucket 内只保留最新一份快照。
+_REMINDER_NAME = "minecraft_chunk_context"
+
+#: 上下文文本的外层标记，便于 LLM 识别区块快照边界（与原 handler 保持一致）。
 _CONTEXT_START = "<minecraft_chunk_context>"
 _CONTEXT_END = "</minecraft_chunk_context>"
 
 
-class MinecraftChunkContextHandler(BaseEventHandler):
-    """在 Minecraft 流的每次 LLM 请求前注入当前区块快照。"""
+async def refresh_chunk_reminder(
+    *,
+    stream_id: str,
+    config: "MCChatterConfig | None",
+) -> bool:
+    """拉取当前区块快照并刷新 stream 私有 reminder。
 
-    name = "minecraft_chunk_context"
-    description = "为 Minecraft LLM 请求注入 bot 当前区块的实时环境摘要"
-    init_subscribe = [EventType.BEFORE_LLM_REQUEST]
-    timeout = 10.0
+    Args:
+        stream_id: 当前聊天流 ID。
+        config: 本插件配置实例；为 ``None`` 或 ``context.enabled=False`` 时
+            直接跳过（返回 ``False``）。
 
-    async def execute(
-        self,
-        event_name: str,
-        params: dict[str, Any],
-    ) -> tuple[EventDecision, dict[str, Any]]:
-        """刷新当前请求中的 Minecraft 区块上下文。"""
-        if event_name != EventType.BEFORE_LLM_REQUEST.value:
-            return EventDecision.PASS, params
-
-        config = (
-            self.plugin.config
-            if isinstance(self.plugin.config, MCToolsConfig)
-            else MCToolsConfig()
-        )
-        if not config.plugin.enabled or not config.context.enabled:
-            return EventDecision.SUCCESS, params
-
-        meta_data = params.get("meta_data")
-        stream_id = (
-            str(meta_data.get("stream_id", "")).strip()
-            if isinstance(meta_data, dict)
-            else ""
-        )
-        if not stream_id:
-            return EventDecision.SUCCESS, params
-
-        stream = await stream_api.get_stream(stream_id)
-        if stream is None or str(stream.platform).lower() != "minecraft":
-            return EventDecision.SUCCESS, params
-
-        payloads = params.get("payloads")
-        if not isinstance(payloads, list):
-            return EventDecision.SUCCESS, params
-
-        # LLMRequest 会在多轮工具调用间复用 payloads；先移除上一份快照，
-        # 再注入本次请求的状态，避免上下文随轮次不断累积。
-        refreshed_payloads = [
-            payload for payload in payloads if not _is_chunk_context_payload(payload)
-        ]
-        params["payloads"] = refreshed_payloads
-
-        service = service_api.get_service(_BRIDGE_SERVICE_SIGNATURE)
-        if service is None:
-            logger.debug("跳过区块上下文注入：MC bridge 服务未就绪")
-            return EventDecision.SUCCESS, params
-        bridge_service: "MCBridgeService" = service  # type: ignore[assignment]
-
-        try:
-            result = await bridge_service.call_rpc(
-                "get_chunk_context",
-                {
-                    "cache_ttl_ms": int(config.context.cache_ttl_seconds * 1000),
-                    "max_block_types": config.context.max_block_types,
-                    "max_notable_blocks": config.context.max_notable_blocks,
-                    "structure_radius": config.context.structure_scan_radius_chunks,
-                },
-                timeout=config.context.rpc_timeout_seconds,
-            )
-        except Exception as error:  # noqa: BLE001
-            logger.warning(f"获取 MC 区块上下文失败，按无快照继续: {error}")
-            return EventDecision.SUCCESS, params
-
-        if result.get("status") != "ok" or not isinstance(result.get("data"), dict):
-            logger.warning(
-                "获取 MC 区块上下文失败，按无快照继续: "
-                f"{result.get('message') or result}"
-            )
-            return EventDecision.SUCCESS, params
-
-        context_text = _format_chunk_context(result["data"])
-        context_payload = LLMPayload(ROLE.SYSTEM, Text(context_text))
-        insert_at = 0
-        while (
-            insert_at < len(refreshed_payloads)
-            and getattr(refreshed_payloads[insert_at], "role", None) == ROLE.SYSTEM
-        ):
-            insert_at += 1
-        refreshed_payloads.insert(insert_at, context_payload)
-        logger.debug(
-            f"已注入 MC 区块上下文: stream_id={stream_id[:8]}, "
-            f"request={params.get('request_name', '')}"
-        )
-        return EventDecision.SUCCESS, params
-
-
-def _is_chunk_context_payload(payload: object) -> bool:
-    """判断 payload 是否为本处理器上轮注入的区块快照。"""
-    if getattr(payload, "role", None) != ROLE.SYSTEM:
+    Returns:
+        bool: 是否成功刷新 reminder。``True`` 表示已写入最新快照；
+        ``False`` 表示跳过 / 失败（会话不受影响）。
+    """
+    if config is None or not config.plugin.enabled or not config.context.enabled:
         return False
-    content = getattr(payload, "content", None)
-    if not isinstance(content, list):
+
+    service = service_api.get_service(_BRIDGE_SERVICE_SIGNATURE)
+    if service is None:
+        logger.debug("跳过区块上下文刷新：MC bridge 服务未就绪")
         return False
-    return any(
-        isinstance(part, Text) and _CONTEXT_START in part.text for part in content
+    bridge_service: "MCBridgeService" = service  # type: ignore[assignment]
+
+    try:
+        result = await bridge_service.call_rpc(
+            "get_chunk_context",
+            {
+                "cache_ttl_ms": int(config.context.cache_ttl_seconds * 1000),
+                "max_block_types": config.context.max_block_types,
+                "max_notable_blocks": config.context.max_notable_blocks,
+                "structure_radius": config.context.structure_scan_radius_chunks,
+            },
+            timeout=config.context.rpc_timeout_seconds,
+        )
+    except Exception as error:  # noqa: BLE001
+        logger.warning(f"获取 MC 区块上下文失败，reminder 不更新: {error}")
+        return False
+
+    if result.get("status") != "ok" or not isinstance(result.get("data"), dict):
+        logger.warning(
+            "获取 MC 区块上下文失败，reminder 不更新: "
+            f"{result.get('message') or result}"
+        )
+        return False
+
+    context_text = _format_chunk_context(result["data"])
+    try:
+        add_stream_reminder(
+            stream_id=stream_id,
+            bucket=_REMINDER_BUCKET,
+            name=_REMINDER_NAME,
+            content=context_text,
+        )
+    except Exception as error:  # noqa: BLE001
+        logger.warning(f"写入 MC 区块上下文 reminder 失败: {error}")
+        return False
+
+    logger.debug(
+        f"已刷新 MC 区块上下文 reminder: stream_id={stream_id[:8]}, "
+        f"len={len(context_text)}"
     )
+    return True
 
 
 def _format_chunk_context(data: dict[str, Any]) -> str:
-    """把 bridge 返回值压缩成适合每次请求注入的文本。"""
+    """把 bridge 返回值压缩成适合 reminder 注入的文本。
+
+    与原 ``context_injector._format_chunk_context`` 完全一致，从该文件迁移。
+    """
     position = _dict(data.get("position"))
     chunk = _dict(data.get("chunk"))
     bounds = _dict(chunk.get("bounds"))

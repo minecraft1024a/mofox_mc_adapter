@@ -30,6 +30,10 @@ RPC，因此**强依赖** ``mc_adapter`` 插件（适配器 + 服务）已加载
 ``mc_adapter``），而是在工具执行时通过 ``service_api.get_service`` 软查找
 ``mc_adapter:service:mc_bridge``，未就绪时返回友好错误。
 
+原 ``MinecraftChunkContextHandler``（区块上下文注入器）已迁移到独立插件
+``mc_chatter``，改用 stream 私有 system reminder 机制注入，由
+``MCChatter`` 在每轮会话循环顶部刷新。本插件不再注册任何 event_handler。
+
 工具开关的语义：
 - bridge 端 RPC 总是注册（``server/src/tools/index.ts`` 无开关）；
 - Python 端通过 ``tools`` 配置决定是否以 BaseTool 形式暴露给 LLM。
@@ -44,7 +48,6 @@ from src.app.plugin_system.base import BasePlugin, register_plugin
 from src.kernel.logger import get_logger
 
 from .config import MCToolsConfig
-from .context_injector import MinecraftChunkContextHandler
 from .tools import (
     ActivateBlockTool,
     AdvancedEntityActionTool,
@@ -112,8 +115,6 @@ class MCToolsPlugin(BasePlugin):
         config = cast(MCToolsConfig, self.config) if self.config else None
         if config is None or not config.plugin.enabled:
             return components
-        if config.context.enabled:
-            components.append(MinecraftChunkContextHandler)
         if not config.tools.enabled:
             return components
 
@@ -233,10 +234,8 @@ class MCToolsPlugin(BasePlugin):
                 enabled_list.append("observation_action")
             if config.tools.communication_action.enabled:
                 enabled_list.append("communication_action")
-            context_status = "enabled" if config.context.enabled else "disabled"
-            components_str = f", chunk_context={context_status}"
             if enabled_list:
-                components_str += ", tools=" + ",".join(enabled_list)
+                components_str = ", tools=" + ",".join(enabled_list)
         logger.info(f"mc_tools 插件已加载{components_str}")
 
     async def on_plugin_unloaded(self) -> None:
