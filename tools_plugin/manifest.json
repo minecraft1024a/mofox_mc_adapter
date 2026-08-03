@@ -1,7 +1,7 @@
 {
     "name": "mc_tools",
     "display_name": "Minecraft 工具集",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "description": "Minecraft 平台专属 LLM 工具集：覆盖移动、采集、合成、生存、实体、容器、工作站、观察与通信操作。强依赖 mc_adapter 插件已加载。",
     "author": "MoFox Team",
     "dependencies": {
@@ -57,6 +57,34 @@
             "component_type": "tool",
             "component_name": "goto_position",
             "description": "让 bot 寻路到指定坐标，受 tools.goto_position.enabled 配置开关控制",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "goto_nearest",
+            "description": "让 bot 寻路到最近的指定方块或实体，受 tools.goto_nearest.enabled 配置开关控制；bridge 端 RPC 总是注册",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "collect_item",
+            "description": "让 bot 收集附近的指定掉落物，受 tools.collect_item.enabled 配置开关控制；bridge 端 RPC 总是注册",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "explore_area",
+            "description": "让 bot 在指定区域自动探索，受 tools.explore_area.enabled 配置开关控制；bridge 端 RPC 总是注册",
+            "dependencies": ["mc_adapter:service:mc_bridge"],
+            "enabled": true
+        },
+        {
+            "component_type": "tool",
+            "component_name": "do_task",
+            "description": "让 bot 挖掘指定方块并拾取掉落物，受 tools.do_task.enabled 配置开关控制；bridge 端 RPC 总是注册",
             "dependencies": ["mc_adapter:service:mc_bridge"],
             "enabled": true
         },
