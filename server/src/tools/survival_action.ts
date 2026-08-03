@@ -1,10 +1,10 @@
 /**
- * survival_action 工具：生存类操作（进食 / 钓鱼 / 重生）。
+ * survival_action 工具：生存类操作（进食 / 钓鱼 / 状态）。
  *
  * 接口约定（与 Python 端 SurvivalActionTool.execute 对齐）：
  *
  *   args = { action: 'consume' | 'fish_start' | 'fish_status' | 'fish_stop' |
- *                    'respawn' | 'status',
+ *                    'status',
  *            timeout_ms?: number }   // fish_start 可选，等待上钩的超时，默认 60000
  *
  *   result:
@@ -14,7 +14,6 @@
  *     fish_status -> {action, fishing: bool, elapsed_ms, caught?: {name, count}[],
  *                     new_items?: [...]}
  *     fish_stop   -> {action, fishing: false}
- *     respawn     -> {action, respawned: true, position}
  *     status      -> {action, alive, health, food, held}
  *
  * 各 action 语义（对应玩家生存操作）：
@@ -25,13 +24,13 @@
  *   对比当前背包判断是否已钓到东西（mineflayer 没有直接的"上钩"事件回调）。
  * - 'fish_stop'：bot.fish() 的取消语义是再次调用 fish()（mineflayer 会取消
  *   前一次），因此 stop 通过再次触发 fish 实现并复位状态。
- * - 'respawn'：bot.respawn() 在死亡界面点击重生。
  * - 'status'：查询生命/饥饿/手持（不执行动作）。
  *
  * 注意：
  * - consume/fish 使用主手物品；请先用 equip_item 装备。
  * - 钓鱼期间 bot 不应移动；钓到鱼会自动进背包。
- * - 死亡后（health=0）需要 respawn 才能继续行动。
+ * - bot 死亡后 mineflayer 会自动重生（无需主动 respawn），死亡事件会作为
+ *   系统消息注入聊天流告知 AI。
  */
 
 import type { Bot } from 'mineflayer';
@@ -62,9 +61,9 @@ export const survivalActionHandler: RpcHandler = async (bot: MCBot, args) => {
   if (!b) throw new Error('survival_action: bot 实例不存在');
 
   const actionRaw = String(args?.action ?? 'status').trim().toLowerCase();
-  const action: 'consume' | 'fish_start' | 'fish_status' | 'fish_stop' | 'respawn' | 'status' =
+  const action: 'consume' | 'fish_start' | 'fish_status' | 'fish_stop' | 'status' =
     actionRaw === 'consume' || actionRaw === 'fish_start' || actionRaw === 'fish_status' ||
-    actionRaw === 'fish_stop' || actionRaw === 'respawn'
+    actionRaw === 'fish_stop'
       ? actionRaw
       : 'status';
 
@@ -181,20 +180,6 @@ export const survivalActionHandler: RpcHandler = async (bot: MCBot, args) => {
       };
     }
     return { action, fishing: false, outcome: state?.outcome ?? 'idle' };
-  }
-
-  if (action === 'respawn') {
-    if (b.health > 0) {
-      return { action, respawned: false, reason: 'bot 未死亡，无需重生' };
-    }
-    b.respawn();
-    await delay(500);
-    const pos = b.entity?.position;
-    return {
-      action,
-      respawned: true,
-      position: pos ? { x: pos.x, y: pos.y, z: pos.z } : null,
-    };
   }
 
   throw new Error(`survival_action: 未知 action '${action}'`);

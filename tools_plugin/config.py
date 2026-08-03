@@ -314,11 +314,11 @@ class MCToolsConfig(BaseConfig):
 
         @config_section("survival_action", title="生存操作", tag="tool")
         class SurvivalActionSection(SectionBase):
-            """进食、钓鱼和重生工具开关。"""
+            """进食、钓鱼和生存状态工具开关。"""
 
             enabled: bool = Field(
                 default=True,
-                description="是否将进食、钓鱼、重生和生存状态工具暴露给 LLM",
+                description="是否将进食、钓鱼和生存状态工具暴露给 LLM",
                 label="启用生存操作工具",
                 tag="tool",
             )

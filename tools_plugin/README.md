@@ -64,7 +64,7 @@ ln -s /path/to/mc_adapter/tools_plugin plugins/mc_tools
 | `sleep_action` | `sleep_action` | 睡觉和醒来 |
 | `swing_arm` | `swing_arm` | 挥动主手或副手 |
 | `item_transfer` | `item_transfer` | 精确槽位转移、窗口点击和写书 |
-| `survival_action` | `survival_action` | 进食、钓鱼、重生和生存状态 |
+| `survival_action` | `survival_action` | 进食、钓鱼和生存状态（死亡自动重生） |
 | `advanced_entity_action` | `advanced_entity_action` | 精确实体交互、实体放置和载具控制 |
 | `workstation_action` | `workstation_action` | 熔炉、附魔、铁砧、交易和通用工作站 |
 | `player_action` | `player_action` | 鞘翅、绝对视角、快捷栏和告示牌 |

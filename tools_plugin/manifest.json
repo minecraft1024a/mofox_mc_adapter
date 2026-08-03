@@ -161,7 +161,7 @@
         {
             "component_type": "tool",
             "component_name": "survival_action",
-            "description": "进食、钓鱼、重生和查询生存状态",
+            "description": "进食、钓鱼和查询生存状态",
             "dependencies": ["mc_adapter:service:mc_bridge"],
             "enabled": true
         },

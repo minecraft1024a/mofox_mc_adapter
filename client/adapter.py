@@ -116,6 +116,7 @@ class MCAdapter(BaseAdapter):
         - 有 killer 时格式化为 ``你被{killer}杀死了``
         - 无 killer 时按 ``cause`` 查 ``_DEATH_CAUSE_MESSAGES``，未命中则兜底
           ``你死亡了``
+        - 末尾追加"将自动重生"提示，告知 AI 无需手动重生
         受 ``features.forward_death_messages`` 配置项控制；关闭后仅派发事件，
         不注入聊天流。
     """
@@ -420,16 +421,19 @@ class MCAdapter(BaseAdapter):
         - 无 killer 但有 ``cause``：查 ``_DEATH_CAUSE_MESSAGES``，未命中兜底
           ``你死亡了``
         - 二者均无：兜底 ``你死亡了``
+        - 末尾追加"将自动重生"提示，告知 AI bot 会自动复活，无需调用重生工具。
         """
         nickname = get_core_config().personality.nickname
         killer = str(raw.get("killer", "") or "").strip()
         if killer:
-            return f"你({nickname})被{killer}杀死了"
-        cause = str(raw.get("cause", "") or "").strip()
-        if cause and cause in _DEATH_CAUSE_MESSAGES:
-            text = _DEATH_CAUSE_MESSAGES[cause]
-            return text.replace("你",f"你({nickname})")
-        return f"你({nickname})死亡了"
+            text = f"你({nickname})被{killer}杀死了"
+        else:
+            cause = str(raw.get("cause", "") or "").strip()
+            if cause and cause in _DEATH_CAUSE_MESSAGES:
+                text = _DEATH_CAUSE_MESSAGES[cause].replace("你", f"你({nickname})")
+            else:
+                text = f"你({nickname})死亡了"
+        return f"{text}（将自动重生，无需手动重生）"
 
     async def _publish_bridge_event(self, msg_type: str, raw: dict[str, Any]) -> None:
         """将 bridge 入站消息作为事件发布到全局事件总线。

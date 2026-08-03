@@ -78,7 +78,7 @@ JSON 文本帧，类型见 `src/types.ts`。简述：
 工具处理器在 `src/tools/` 中实现并由 `src/tools/index.ts` 注册。除基础状态、
 移动、方块、实体和背包 RPC 外，bridge 还提供：
 
-- `survival_action`：进食、钓鱼、重生。
+- `survival_action`：进食、钓鱼、生存状态（bot 死亡后 mineflayer 自动重生，无需手动 respawn）。
 - `item_transfer`：精确槽位转移、点击和写书。
 - `workstation_action`：熔炉、附魔、铁砧、交易和通用窗口。
 - `advanced_entity_action`：精确实体交互、实体放置和载具控制。
