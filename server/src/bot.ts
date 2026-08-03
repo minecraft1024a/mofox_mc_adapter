@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type { Bot, BotOptions } from 'mineflayer';
+import { TaskScheduler, type TaskHandle, type TaskStopReason } from './task_scheduler.js';
 import type { BridgeConfig, BotStatus } from './types.js';
 import type { Entity } from 'prismarine-entity';
 
@@ -148,6 +149,10 @@ export interface MCBotEvents {
     timestamp: number;
   }) => void;
   error: (payload: { code: string; message: string; loggedIn?: boolean }) => void;
+  // 真实拾取事件：collect_item 工具依赖；payload 携带拾取者与被拾取实体。
+  player_collect: (payload: { collector: Entity; collected: Entity }) => void;
+  // 实体消失事件：collect_item 工具依赖；payload 携带消失的实体。
+  entity_gone: (payload: { entity: Entity }) => void;
 }
 
 /**
@@ -207,6 +212,11 @@ export default class MCBot extends EventEmitter {
   // 寻路状态：goto_position 工具使用。null 表示当前未寻路；
   // 非 null 时记录目标与活跃标志，便于 status / stop 查询。
   private _gotoState: GotoState | null = null;
+
+  // 中央任务调度器：统一管理移动类长任务（goto_nearest / collect_item /
+  // explore_area / do_task）。纯 FIFO 排队语义，至多一个 running；
+  // enqueueTask / cancelTask / getTaskSchedulerStatus 直接转发。
+  private _taskScheduler = new TaskScheduler();
 
   constructor(options: BridgeConfig) {
     super();
@@ -459,6 +469,14 @@ export default class MCBot extends EventEmitter {
     bot.on('error', (err: Error) => {
       console.error('[bot] 错误:', err?.message || err);
       this.emit('error', { code: 'bot_error', message: err?.message || String(err) });
+    });
+
+    // 真实拾取事件：collect_item 工具依赖；转发为 MCBot 事件供 handler 订阅
+    bot.on('playerCollect', (collector: Entity, collected: Entity) => {
+      this.emit('player_collect', { collector, collected });
+    });
+    bot.on('entityGone', (entity: Entity) => {
+      this.emit('entity_gone', { entity });
     });
 
     bot.on('end', () => {
@@ -957,6 +975,28 @@ export default class MCBot extends EventEmitter {
     return this._gotoState;
   }
 
+  /**
+   * 入队调度任务。直接转发给 TaskScheduler：当前无 running 时立即执行，
+   * 否则按 FIFO 排队等待（不抢占）。返回 TaskHandle 供查询状态/取消。
+   */
+  enqueueTask(task: {
+    type: string;
+    run: () => Promise<TaskStopReason>;
+    onCancel?: () => void;
+  }): TaskHandle {
+    return this._taskScheduler.enqueue(task);
+  }
+
+  /** 取消调度任务（running 停止并启动下一项 / queued 移出队列）。直接转发。 */
+  cancelTask(taskId: number, reason: TaskStopReason): void {
+    this._taskScheduler.cancel(taskId, reason);
+  }
+
+  /** 取调度器状态快照（running / queue），供 task_scheduler_status RPC 诊断。 */
+  getTaskSchedulerStatus(): { running: TaskHandle | null; queue: TaskHandle[] } {
+    return this._taskScheduler.getStatus();
+  }
+
   async quit(reason = 'disconnect'): Promise<void> {
     this.intentionalQuit = true;
     this.hasSpawned = false;
@@ -973,6 +1013,9 @@ export default class MCBot extends EventEmitter {
     // 退出前显式停止跟随与寻路，避免 pathfinder 在 bot end 后继续持有过期目标
     this.stopFollowing('bot_quit', true);
     this.stopGoto('bot_quit', true);
+    // 退出前取消全部调度任务并清空队列（bot_disconnected），避免任务在 bot
+    // 断开后继续持有过期目标（disconnect 语义：取消全部、清空队列、不重放）
+    this._taskScheduler.disconnect();
     if (this.bot) {
       try {
         this.bot.quit(reason);

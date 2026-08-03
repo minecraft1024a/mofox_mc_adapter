@@ -53,6 +53,7 @@ import { setControlsHandler } from './set_controls.js';
 import { sleepActionHandler } from './sleep_action.js';
 import { swingArmHandler } from './swing_arm.js';
 import { survivalActionHandler } from './survival_action.js';
+import { taskSchedulerStatusHandler } from './task_scheduler_rpc.js';
 import { useItemHandler } from './use_item.js';
 import { viewInventoryHandler } from './view_inventory.js';
 import { workstationActionHandler } from './workstation_action.js';
@@ -75,6 +76,8 @@ export const TOOL_HANDLERS: Record<string, RpcHandler> = {
   get_surroundings: getSurroundingsHandler,
   break_block: breakBlockHandler,
   goto_position: gotoPositionHandler,
+  // ---- 调度器状态诊断（仅供 Python 端使用，不暴露给 LLM）----
+  task_scheduler_status: taskSchedulerStatusHandler,
   craft_item: craftItemHandler,
   // ---- 原版 MC 交互能力（左右键/交互/按键/命令）----
   attack_entity: attackEntityHandler,
