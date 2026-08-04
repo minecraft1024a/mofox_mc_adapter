@@ -33,9 +33,11 @@ from .get_status import GetStatusTool
 from .get_surroundings import GetSurroundingsTool
 from .goto_nearest import GotoNearestTool
 from .goto_position import GotoPositionTool
+from .get_recent_chat import GetRecentChatTool
 from .interact_entity import InteractEntityTool
 from .item_transfer import ItemTransferTool
 from .look_at import LookAtTool
+from .mc_session import MCSessionTool
 from .observation_action import ObservationActionTool
 from .place_block import PlaceBlockTool
 from .player_action import PlayerActionTool
@@ -82,4 +84,6 @@ __all__ = [
     "ObservationActionTool",
     "CommunicationActionTool",
     "SwingArmTool",
+    "GetRecentChatTool",
+    "MCSessionTool",
 ]

@@ -46,6 +46,7 @@ import { getChunkContextHandler } from './get_chunk_context.js';
 import { getSurroundingsHandler } from './get_surroundings.js';
 import { gotoNearestHandler } from './goto_nearest.js';
 import { gotoPositionHandler } from './goto_position.js';
+import { getRecentChatHandler } from './get_recent_chat.js';
 import { interactEntityHandler } from './interact_entity.js';
 import { itemTransferHandler } from './item_transfer.js';
 import { lookAtHandler } from './look_at.js';
@@ -108,4 +109,6 @@ export const TOOL_HANDLERS: Record<string, RpcHandler> = {
   observation_action: observationActionHandler,
   communication_action: communicationActionHandler,
   swing_arm: swingArmHandler,
+  // ---- 聊天上下文查询（供 LLM 注入最近消息）----
+  get_recent_chat: getRecentChatHandler,
 };

@@ -19,6 +19,7 @@ from src.app.plugin_system.base import BasePlugin, register_plugin
 from src.kernel.logger import get_logger
 
 from .adapter import MCAdapter
+from .bridge_manager import MCBridgeManager, set_bridge_manager
 from .bridge_service import MCBridgeService
 from .config import MCAdapterConfig
 
@@ -58,10 +59,28 @@ class MCAdapterPlugin(BasePlugin):
         return components
 
     async def on_plugin_loaded(self) -> None:
-        """插件加载完成。"""
-        logger.info("mc_adapter 插件已加载（adapter=mc_adapter, service=mc_bridge）")
+        """插件加载完成。
+
+        初始化全局 MCBridgeManager 单例，供 mc_tools 的 MCSessionTool
+        跨插件调用（join/leave/status 进出服动作）。
+        """
+        set_bridge_manager(MCBridgeManager(self))
+        logger.info("mc_adapter 插件已加载（adapter=mc_adapter, service=mc_bridge, bridge_manager=已初始化）")
 
     async def on_plugin_unloaded(self) -> None:
-        """插件卸载。"""
+        """插件卸载。
+
+        清理全局 bridge 管理器单例，避免引用已卸载的插件实例。
+        """
+        # 若 bridge 进程仍由本管理器持有，尝试停止
+        try:
+            from .bridge_manager import get_bridge_manager
+
+            manager = get_bridge_manager()
+            if manager.is_process_running():
+                await manager.stop_bridge()
+        except Exception:  # noqa: BLE001
+            pass
+        set_bridge_manager(None)
         logger.info("mc_adapter 插件已卸载")
 

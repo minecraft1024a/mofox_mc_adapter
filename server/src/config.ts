@@ -11,6 +11,10 @@ const DEFAULT_CONFIG: BridgeConfig = {
     version: false,
     hideErrors: false,
     world_path: '',
+    skin_path: '',
+    skin_host: '127.0.0.1',
+    skin_port: 8098,
+    forge_mode: false,
   },
   bridge: {
     host: '127.0.0.1',
@@ -22,6 +26,11 @@ const DEFAULT_CONFIG: BridgeConfig = {
     enabled: true,
     interval: 5000,
     max_attempts: 0,
+  },
+  security: {
+    command_whitelist_enabled: false,
+    command_whitelist: [],
+    command_blacklist: ['ban', 'ban-ip', 'kick', 'op', 'deop', 'stop', 'kill', 'pardon', 'pardon-ip'],
   },
 };
 

@@ -422,6 +422,39 @@ class MCToolsConfig(BaseConfig):
                 tag="tool",
             )
 
+        @config_section("mc_session", title="MC 会话管理", tag="tool")
+        class MCSessionSection(SectionBase):
+            """跨平台 MC 会话管理工具开关。
+
+            本工具 ``associated_platforms=[]``（跨平台），用户在 QQ 等
+            非MC平台聊天流里说"一起玩 MC"时触发 join 进服动作。
+            """
+
+            enabled: bool = Field(
+                default=True,
+                description=(
+                    "是否将 MC 会话管理工具（join/leave/status）暴露给 LLM。"
+                    "本工具跨平台可用，用户在任何聊天流说'一起玩 MC'都能触发"
+                ),
+                label="启用 MC 会话管理工具",
+                tag="tool",
+            )
+
+        @config_section("get_recent_chat", title="最近聊天查询", tag="tool")
+        class GetRecentChatSection(SectionBase):
+            """最近聊天缓冲查询工具开关。
+
+            本工具读取 bridge 端维护的环形聊天缓冲（最近 50 条
+            chat/whisper/system/self），供 LLM 注入上下文。
+            """
+
+            enabled: bool = Field(
+                default=True,
+                description="是否将最近聊天查询工具暴露给 LLM",
+                label="启用最近聊天查询工具",
+                tag="tool",
+            )
+
         follow_player: FollowPlayerSection = Field(default_factory=FollowPlayerSection)
         get_status: GetStatusSection = Field(default_factory=GetStatusSection)
         view_inventory: ViewInventorySection = Field(
@@ -472,6 +505,10 @@ class MCToolsConfig(BaseConfig):
         )
         communication_action: CommunicationActionSection = Field(
             default_factory=CommunicationActionSection
+        )
+        mc_session: MCSessionSection = Field(default_factory=MCSessionSection)
+        get_recent_chat: GetRecentChatSection = Field(
+            default_factory=GetRecentChatSection
         )
 
     plugin: PluginSection = Field(default_factory=PluginSection)

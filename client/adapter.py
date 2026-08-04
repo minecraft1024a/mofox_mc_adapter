@@ -149,11 +149,14 @@ class MCAdapter(BaseAdapter):
             headers: dict[str, str] | None = None
             if br.secret:
                 headers = {"Authorization": f"Bearer {br.secret}"}
+            # max_reconnect_attempts=0 表示无限重连（与基类 None 语义一致）
+            max_attempts = br.max_reconnect_attempts if br.max_reconnect_attempts > 0 else None
             transport = WebSocketAdapterOptions(
                 mode="client",
                 url=ws_url,
                 headers=headers,
                 reconnect_interval=br.reconnect_interval,
+                max_reconnect_attempts=max_attempts,
             )
         else:
             transport = WebSocketAdapterOptions(

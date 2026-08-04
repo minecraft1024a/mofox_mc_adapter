@@ -70,9 +70,11 @@ from .tools import (
     GetSurroundingsTool,
     GotoNearestTool,
     GotoPositionTool,
+    GetRecentChatTool,
     InteractEntityTool,
     ItemTransferTool,
     LookAtTool,
+    MCSessionTool,
     ObservationActionTool,
     PlaceBlockTool,
     PlayerActionTool,
@@ -104,7 +106,9 @@ class MCToolsPlugin(BasePlugin):
         "破坏方块、前往坐标、合成物品、攻击实体、交互实体、激活方块、"
         "使用物品、放置方块、装备物品、丢弃物品、按键控制、看向、"
         "执行命令、容器操作、睡觉、挥动手臂、前往最近目标、收集物品、"
-        "探索区域、挖掘任务。强依赖 mc_adapter 插件已加载。"
+        "探索区域、挖掘任务、MC 会话管理（跨平台 join/leave/status）、"
+        "最近聊天查询（注入上下文）。"
+        "强依赖 mc_adapter 插件已加载。"
     )
     plugin_version: str = "1.2.0"
     plugin_author: str = "MoFox Team"
@@ -189,6 +193,10 @@ class MCToolsPlugin(BasePlugin):
             components.append(ObservationActionTool)
         if config.tools.communication_action.enabled:
             components.append(CommunicationActionTool)
+        if config.tools.mc_session.enabled:
+            components.append(MCSessionTool)
+        if config.tools.get_recent_chat.enabled:
+            components.append(GetRecentChatTool)
         return components
 
     async def on_plugin_loaded(self) -> None:
@@ -259,6 +267,10 @@ class MCToolsPlugin(BasePlugin):
                 enabled_list.append("observation_action")
             if config.tools.communication_action.enabled:
                 enabled_list.append("communication_action")
+            if config.tools.mc_session.enabled:
+                enabled_list.append("mc_session")
+            if config.tools.get_recent_chat.enabled:
+                enabled_list.append("get_recent_chat")
             if enabled_list:
                 components_str = ", tools=" + ",".join(enabled_list)
         logger.info(f"mc_tools 插件已加载{components_str}")

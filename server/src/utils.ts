@@ -161,6 +161,43 @@ export function parseBool(raw: unknown, def: boolean): boolean {
   return def;
 }
 
+/**
+ * 自动装备挖掘该方块的最优工具（挖矿/石头等硬方块必需）。
+ *
+ * mineflayer 的 digTime 用 bot.heldItem（当前手持物品）计算挖掘速度：
+ * 空手挖石头/矿石会按空手算（极慢甚至看起来"挖不下来"）。本函数在挖掘前
+ * 用 pathfinder.bestHarvestTool 找到最优工具并装备到主手，大幅提升挖掘效率。
+ *
+ * @param b mineflayer Bot 实例（须已加载 pathfinder 插件）
+ * @param block 目标方块（mineflayer Block 实例）
+ * @returns 是否成功装备了工具（false = 无需工具或装备失败，空手继续）
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function autoEquipBestTool(b: any, block: any): Promise<boolean> {
+  try {
+    const pf = b.pathfinder;
+    if (!pf || typeof pf.bestHarvestTool !== 'function') return false;
+    const item = pf.bestHarvestTool(block);
+    if (!item) return false;
+
+    // 手里已经是该工具则跳过
+    const held = b.heldItem;
+    const heldName = held && typeof held.name === 'string' ? held.name : '';
+    const itemName = (item as { name?: string })?.name ?? '';
+    if (heldName === itemName || (itemName && heldName && itemName.includes(heldName))) {
+      return true;
+    }
+
+    if (typeof b.equip === 'function') {
+      await b.equip(item, 'hand');
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 /** 将 bridge 出站数据编码为 JSON，64 位整数以十进制字符串传输。 */
 export function stringifyBridgeJson(value: unknown): string {
   return JSON.stringify(value, (_key, item: unknown) =>

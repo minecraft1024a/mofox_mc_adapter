@@ -111,6 +111,28 @@ class MCAdapterConfig(BaseConfig):
             input_type="slider",
             tag="network",
         )
+        max_reconnect_attempts: int = Field(
+            default=0,
+            description=(
+                "WebSocket 最大重连次数，0 表示无限重连。"
+                "bridge 进程被外部重启后，适配器会主动重新拉起连接"
+            ),
+            label="最大重连次数",
+            ge=0,
+            le=100,
+            step=1,
+            tag="network",
+        )
+        process_dir: str = Field(
+            default="",
+            description=(
+                "mc-bridge 项目目录（含 package.json / dist）。"
+                "留空时自动探测插件目录下的 server/ 或兄弟目录 mc-bridge"
+            ),
+            label="Bridge 项目目录",
+            placeholder="留空自动探测",
+            tag="network",
+        )
         rpc_timeout: float = Field(
             default=30.0,
             description="调用 bridge RPC 的默认超时时间（秒）",

@@ -1,4 +1,7 @@
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import type { Bot, BotOptions } from 'mineflayer';
 import { TaskScheduler, type TaskHandle, type TaskStopReason } from './task_scheduler.js';
 import type { BridgeConfig, BotStatus } from './types.js';
@@ -218,6 +221,37 @@ export default class MCBot extends EventEmitter {
   // enqueueTask / cancelTask / getTaskSchedulerStatus 直接转发。
   private _taskScheduler = new TaskScheduler();
 
+  // ---- 服务器离线检测（ECONNREFUSED 等连接错误静默重试）----
+  // 离线时重连间隔拉长到 30s 并只提示一次，避免日志风暴。
+  private _serverOffline = false;
+  private _offlineWarned = false;
+  private _lastConnectError = '';
+
+  // ---- 最近聊天环形缓冲（供聊天上下文注入）----
+  // 记录最近 chat / whisper / system / self，供 Python 端通过 get_recent_chat
+  // RPC 读取并注入 LLM 请求，让 bot 记住"谁在附近说了什么"。环形数组：
+  // 超出上限丢弃最旧。
+  private readonly _chatBuffer: {
+    kind: 'chat' | 'whisper' | 'system' | 'self';
+    from: string;
+    message: string;
+    timestamp: number;
+  }[] = [];
+  private static readonly CHAT_BUFFER_MAX = 50;
+
+  // ---- 卡死检测（寻路无位移自动放弃）----
+  // 每 STUCK_CHECK_INTERVAL_MS 检查一次活跃寻路是否在移动；连续 STUCK_THRESHOLD
+  // 次位移 < 1 格判卡死，自动停止寻路（reason='stuck'）。
+  private _stuckTimer: NodeJS.Timeout | null = null;
+  private _stuckLastPos: { x: number; y: number; z: number } | null = null;
+  private _stuckCount = 0;
+  private static readonly STUCK_CHECK_INTERVAL_MS = 5000;
+  private static readonly STUCK_THRESHOLD = 2;
+
+  // ---- 自定义皮肤 HTTP 服务（仅启动一次）----
+  private _skinServer: HttpServer | null = null;
+  private _skinServerStarted = false;
+
   constructor(options: BridgeConfig) {
     super();
     this.options = options;
@@ -238,6 +272,160 @@ export default class MCBot extends EventEmitter {
 
   worldPath(): string {
     return this.options.minecraft.world_path;
+  }
+
+  // ------------------------------------------------------------------
+  // 安全策略 / 聊天缓冲 / 卡死检测
+  // ------------------------------------------------------------------
+
+  /** 读取 security 配置节（可能为空）；路径含：白名单开关、白名单、黑名单。 */
+  private getSecurityConfig(): BridgeConfig['security'] {
+    return this.options.security || {
+      command_whitelist_enabled: false,
+      command_whitelist: [],
+      command_blacklist: [],
+    };
+  }
+
+  /**
+   * 校验某条命令是否允许执行。
+   *
+   * Args:
+   *   cmd: 已 trim 过的原始命令字符串（可带 "/"，可带 args）。
+   *
+   * Returns:
+   *   ok=true 表示通过；ok=false 时 reason 标明命中白/黑名单。
+   */
+  validateCommand(cmd: string): { ok: true } | { ok: false; reason: string } {
+    const sec = this.getSecurityConfig();
+    // 取命令本身：去掉前导 "/"，取第一个 token（命令名）小写化。
+    const raw = String(cmd || '').trim();
+    if (!raw) return { ok: false, reason: '空命令' };
+    const name = raw.replace(/^\/+/, '').split(/\s+/)[0]?.toLowerCase() || '';
+    if (!name) return { ok: false, reason: '无法解析命令名' };
+
+    // 黑名单优先（即使白名单未启用也禁止）
+    const blacklist = (sec.command_blacklist || []).map((s) => s.toLowerCase());
+    if (blacklist.includes(name)) {
+      return { ok: false, reason: `命令 ${name} 命中黑名单` };
+    }
+    if (sec.command_whitelist_enabled) {
+      const whitelist = (sec.command_whitelist || []).map((s) => s.toLowerCase());
+      if (!whitelist.includes(name)) {
+        return { ok: false, reason: `命令 ${name} 不在白名单` };
+      }
+    }
+    return { ok: true };
+  }
+
+  /** 将一条消息写入聊天缓冲，供 Python 端查询最近上下文。 */
+  private _pushChatBuffer(
+    kind: 'chat' | 'whisper' | 'system' | 'self',
+    from: string,
+    message: string,
+  ): void {
+    this._chatBuffer.push({ kind, from, message, timestamp: Date.now() });
+    if (this._chatBuffer.length > MCBot.CHAT_BUFFER_MAX) {
+      this._chatBuffer.shift();
+    }
+  }
+
+  /** 读取最近聊天缓冲（不消费）。 */
+  getRecentChat(limit = 20): { kind: string; from: string; message: string; timestamp: number }[] {
+    const n = Math.max(0, Math.min(limit, this._chatBuffer.length));
+    return this._chatBuffer.slice(this._chatBuffer.length - n);
+  }
+
+  /** 清空聊天缓冲。 */
+  clearRecentChat(): void {
+    this._chatBuffer.length = 0;
+  }
+
+  /**
+   * 启动自定义皮肤 HTTP 服务。
+   *
+   * 仅在 ``minecraft.skin_path`` 非空且服务尚未启动时生效。挂载在
+   * ``minecraft.skin_host:skin_port`` 上，对任意路径返回 skin_path 文件
+   * 字节。失败仅告警，不阻断 bot 启动（皮肤是可选增强）。
+   */
+  private _startSkinServer(): void {
+    if (this._skinServerStarted) return;
+    const mc = this.options.minecraft;
+    if (!mc.skin_path) return;
+    const filePath = resolve(mc.skin_path);
+    let buf: Buffer;
+    try {
+      buf = readFileSync(filePath);
+    } catch (e) {
+      const err = e as Error;
+      console.warn(`[bot] 皮肤文件读取失败 (${filePath}): ${err?.message || err}`);
+      return;
+    }
+    const host = mc.skin_host || '127.0.0.1';
+    const port = mc.skin_port || 8098;
+    const server = createHttpServer((_req, res) => {
+      res.writeHead(200, {
+        'Content-Type': 'image/png',
+        'Content-Length': String(buf.length),
+      });
+      res.end(buf);
+    });
+    server.on('error', (e: Error) => {
+      console.warn(`[bot] 皮肤服务监听失败 (${host}:${port}): ${e?.message || e}`);
+    });
+    server.listen(port, host, () => {
+      console.log(`[bot] 皮肤服务已启动: http://${host}:${port}/`);
+    });
+    this._skinServer = server;
+    this._skinServerStarted = true;
+  }
+
+  /**
+   * 启动卡死检测定时器。
+   *
+   * 若当前未寻路则空转；若在寻路，每 STUCK_CHECK_INTERVAL_MS 记录一次位移，
+   * 连续 STUCK_THRESHOLD 次位移 < 1 格判卡死，调用 stopGoto 释放寻路。
+   */
+  private _startStuckDetector(): void {
+    if (this._stuckTimer) return;
+    this._stuckTimer = setInterval(() => {
+      if (!this.bot || !this._gotoState?.active) {
+        this._stuckLastPos = null;
+        this._stuckCount = 0;
+        return;
+      }
+      const p = this.bot.entity.position;
+      const last = this._stuckLastPos;
+      this._stuckLastPos = { x: p.x, y: p.y, z: p.z };
+      if (!last) return;
+      const dx = p.x - last.x;
+      const dy = p.y - last.y;
+      const dz = p.z - last.z;
+      const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (dist < 1) {
+        this._stuckCount += 1;
+        if (this._stuckCount >= MCBot.STUCK_THRESHOLD) {
+          console.warn(`[bot] 寻路卡死检测触发：连续 ${this._stuckCount} 次无位移，放弃寻路`);
+          this.stopGoto('stuck', true);
+          this._stuckCount = 0;
+          this._stuckLastPos = null;
+        }
+      } else {
+        this._stuckCount = 0;
+      }
+    }, MCBot.STUCK_CHECK_INTERVAL_MS);
+    // 不阻塞进程退出。
+    this._stuckTimer.unref?.();
+  }
+
+  /** 停止卡死检测。 */
+  private _stopStuckDetector(): void {
+    if (this._stuckTimer) {
+      clearInterval(this._stuckTimer);
+      this._stuckTimer = null;
+    }
+    this._stuckLastPos = null;
+    this._stuckCount = 0;
   }
 
   getStatus(): BotStatus {
@@ -324,7 +512,10 @@ export default class MCBot extends EventEmitter {
     const mc = this.options.minecraft;
     // mineflayer 在运行时接受 version=false 表示自动协商版本，
     // 但其 .d.ts 仅声明 version: string。这里通过 Omit + 重声明放宽签名。
-    type CreateBotOptions = Omit<BotOptions, 'version'> & { version?: string | false };
+    type CreateBotOptions = Omit<BotOptions, 'version'> & {
+      version?: string | false;
+      forge?: boolean;
+    };
     const botOpts: CreateBotOptions = {
       host: mc.host,
       port: mc.port,
@@ -332,9 +523,11 @@ export default class MCBot extends EventEmitter {
       auth: mc.auth || 'offline',
       version: mc.version || false,
       hideErrors: mc.hideErrors ?? false,
+      // Forge 模式：连 Forge 服务器需要启用 forge 握手（mineflayer 内置支持）。
+      forge: mc.forge_mode === true,
     };
     console.log(
-      `[bot] 正在连接 MC 服务器 ${mc.host}:${mc.port} (username=${mc.username}, auth=${botOpts.auth})`
+      `[bot] 正在连接 MC 服务器 ${mc.host}:${mc.port} (username=${mc.username}, auth=${botOpts.auth}${mc.forge_mode ? ', forge=on' : ''})`
     );
     const bot = mineflayer.createBot(botOpts as BotOptions);
     this.bot = bot;
@@ -348,6 +541,13 @@ export default class MCBot extends EventEmitter {
   private bindBotEvents(bot: Bot): void {
     bot.on('spawn', () => {
       this.reconnectAttempts = 0;
+      // 进服成功：清离线检测状态
+      this._serverOffline = false;
+      this._offlineWarned = false;
+      this._lastConnectError = '';
+      // 启动可选增强（已启动则幂等）：自定义皮肤服务 + 卡死检测
+      this._startSkinServer();
+      this._startStuckDetector();
       const payload = {
         username: this.username(),
         uuid: this.uuid(),
@@ -417,6 +617,7 @@ export default class MCBot extends EventEmitter {
 
     bot.on('chat', (username: string, message: string) => {
       if (username === bot.username) return;
+      this._pushChatBuffer('chat', username, message);
       this.emit('chat', {
         username,
         uuid: this.lookupUuid(username),
@@ -426,6 +627,7 @@ export default class MCBot extends EventEmitter {
     });
 
     bot.on('whisper', (username: string, message: string) => {
+      this._pushChatBuffer('whisper', username, message);
       this.emit('whisper', {
         from: username,
         to: bot.username,
@@ -437,8 +639,10 @@ export default class MCBot extends EventEmitter {
 
     bot.on('playerJoined', (player: { username?: string }) => {
       if (!player || !player.username) return;
+      const msg = `${player.username} 加入了游戏`;
+      this._pushChatBuffer('system', player.username, msg);
       this.emit('system_message', {
-        message: `${player.username} 加入了游戏`,
+        message: msg,
         raw_kind: 'player_joined',
         raw: { username: player.username },
         timestamp: Date.now(),
@@ -452,8 +656,10 @@ export default class MCBot extends EventEmitter {
       if (this._followState && this._followState.active && this._followState.username === player.username) {
         this.stopFollowing('target_left', true);
       }
+      const msg = `${player.username} 离开了游戏`;
+      this._pushChatBuffer('system', player.username, msg);
       this.emit('system_message', {
-        message: `${player.username} 离开了游戏`,
+        message: msg,
         raw_kind: 'player_left',
         raw: { username: player.username },
         timestamp: Date.now(),
@@ -467,8 +673,24 @@ export default class MCBot extends EventEmitter {
     });
 
     bot.on('error', (err: Error) => {
-      console.error('[bot] 错误:', err?.message || err);
-      this.emit('error', { code: 'bot_error', message: err?.message || String(err) });
+      const msg = err?.message || String(err);
+      // 识别服务器离线：ECONNREFUSED / ETIMEDOUT / ECONNRESET 等网络层错误
+      // 视为服务器不可达，标记 _serverOffline 让 scheduleReconnect 拉长间隔、
+      // 抑制重复告警。其他错误按原逻辑直接 emit。
+      const code = (err as Error & { code?: string }).code || '';
+      const offlineCodes = ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENOTFOUND'];
+      if (offlineCodes.includes(code)) {
+        this._serverOffline = true;
+        this._lastConnectError = `${code}: ${msg}`;
+        if (!this._offlineWarned) {
+          this._offlineWarned = true;
+          console.warn(`[bot] MC 服务器不可达 (${code})，将按长间隔重试...`);
+        }
+        this.emit('error', { code: 'server_offline', message: this._lastConnectError });
+        return;
+      }
+      console.error('[bot] 错误:', msg);
+      this.emit('error', { code: 'bot_error', message: msg });
     });
 
     // 真实拾取事件：collect_item 工具依赖；转发为 MCBot 事件供 handler 订阅
@@ -486,6 +708,8 @@ export default class MCBot extends EventEmitter {
       // 导致 unhandledRejection 终止进程。必须在 this.bot = null 之前执行,
       // 保证 onCancel 清理时仍可访问 mf。
       this._taskScheduler.disconnect();
+      // 停止卡死检测：bot 已下线，定时器空转无意义。
+      this._stopStuckDetector();
       this.bot = null;
       this.hasSpawned = false;
       this.emit('self_disconnected', { reason: 'end', timestamp: Date.now() });
@@ -560,15 +784,29 @@ export default class MCBot extends EventEmitter {
       this.emit('error', { code: 'reconnect_exhausted', message: `已达最大重连次数 ${max}` });
       return;
     }
-    const interval = this.reconnectConfig.interval || 5000;
-    console.log(`[bot] ${interval}ms 后尝试第 ${this.reconnectAttempts} 次重连...`);
+    // 服务器离线时拉长重连间隔到 30s，避免高频尝试刷日志；
+    // 正常掉线按配置 interval（默认 5s）。
+    const baseInterval = this.reconnectConfig.interval || 5000;
+    const interval = this._serverOffline ? Math.max(baseInterval, 30_000) : baseInterval;
+    console.log(`[bot] ${interval}ms 后尝试第 ${this.reconnectAttempts} 次重连...${this._serverOffline ? ' (服务器离线)' : ''}`);
     this.reconnectTimer = setTimeout(async () => {
       this.reconnectTimer = null;
       try {
         await this.spawnBot();
       } catch (e) {
         const err = e as Error;
-        console.error('[bot] 重连失败:', err?.message || err);
+        // spawnBot 抛错也可能是服务器不可达：标记离线让下一轮走长间隔。
+        const code = (err as Error & { code?: string }).code || '';
+        if (['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENOTFOUND'].includes(code)) {
+          this._serverOffline = true;
+          this._lastConnectError = `${code}: ${err?.message || err}`;
+          if (!this._offlineWarned) {
+            this._offlineWarned = true;
+            console.warn(`[bot] MC 服务器不可达 (${code})，将按长间隔重试...`);
+          }
+        } else {
+          console.error('[bot] 重连失败:', err?.message || err);
+        }
         this.scheduleReconnect();
       }
     }, interval);
@@ -785,12 +1023,36 @@ export default class MCBot extends EventEmitter {
 
   chat(message: string): void {
     if (!this.bot) throw new Error('bot 未连接，无法发送聊天');
-    this.bot.chat(String(message));
+    const text = String(message);
+    // MC 聊天单条上限 256 字符（含命令 "/"）；超长时按 250 字符切片分多条发送，
+    // 避免 mineflayer / 服务端直接截断造成语义丢失。
+    const MAX = 250;
+    if (text.length <= MAX) {
+      this.bot.chat(text);
+      this._pushChatBuffer('self', this.username(), text);
+      return;
+    }
+    for (let i = 0; i < text.length; i += MAX) {
+      const slice = text.slice(i, i + MAX);
+      this.bot.chat(slice);
+      this._pushChatBuffer('self', this.username(), slice);
+    }
   }
 
   whisper(username: string, message: string): void {
     if (!this.bot) throw new Error('bot 未连接，无法发送私聊');
-    this.bot.whisper(String(username), String(message));
+    const text = String(message);
+    const MAX = 250;
+    if (text.length <= MAX) {
+      this.bot.whisper(String(username), text);
+      this._pushChatBuffer('whisper', this.username(), `[->${username}] ${text}`);
+      return;
+    }
+    for (let i = 0; i < text.length; i += MAX) {
+      const slice = text.slice(i, i + MAX);
+      this.bot.whisper(String(username), slice);
+      this._pushChatBuffer('whisper', this.username(), `[->${username}] ${slice}`);
+    }
   }
 
   // ------------------------------------------------------------------
