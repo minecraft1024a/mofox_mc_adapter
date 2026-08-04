@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="120" viewBox="0 0 1200 120"
+     role="img" aria-labelledby="s2-title s2-desc">
+  <title id="s2-title">快速开始</title>
+  <desc id="s2-desc">三步部署：启动 bridge、symlink mc_adapter、symlink mc_tools 与 mc_chatter。</desc>
+  <rect width="1200" height="120" rx="14" fill="#0E1116"/>
+
+  <g transform="translate(48 36)">
+    <rect width="48" height="48" rx="6" fill="#11161D" stroke="#5BA34A" stroke-width="1.5"/>
+    <text x="24" y="32" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="20" font-weight="700" fill="#5BA34A">$</text>
+  </g>
+
+  <text x="120" y="58"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif"
+        font-size="36" font-weight="700" fill="#E6EDF3">
+    快速开始
+  </text>
+  <text x="120" y="88"
+        font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+        font-size="14" fill="#7D8590">
+    bridge → mc_adapter → mc_tools / mc_chatter
+  </text>
+
+  <text x="1152" y="68" text-anchor="end"
+        font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+        font-size="13" fill="#7D8590" letter-spacing="2">
+    02 / QUICK START
+  </text>
+</svg>

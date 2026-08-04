@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="120" viewBox="0 0 1200 120"
+     role="img" aria-labelledby="s1-title s1-desc">
+  <title id="s1-title">组件</title>
+  <desc id="s1-desc">MC Adapter 的四个子项目：server、client、tools_plugin、mc_chatter。</desc>
+  <rect width="1200" height="120" rx="14" fill="#0E1116"/>
+
+  <g transform="translate(48 36)">
+    <rect width="8" height="48" rx="2" fill="#5BA34A"/>
+    <rect x="14" y="0" width="8" height="48" rx="2" fill="#8B6F47" opacity="0.7"/>
+    <rect x="28" y="0" width="8" height="48" rx="2" fill="#E5533B" opacity="0.7"/>
+    <rect x="42" y="0" width="8" height="48" rx="2" fill="#58A6FF" opacity="0.7"/>
+  </g>
+
+  <text x="120" y="58"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif"
+        font-size="36" font-weight="700" fill="#E6EDF3">
+    四个子项目
+  </text>
+  <text x="120" y="88"
+        font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+        font-size="14" fill="#7D8590">
+    server · client · tools_plugin · mc_chatter
+  </text>
+
+  <text x="1152" y="68" text-anchor="end"
+        font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+        font-size="13" fill="#7D8590" letter-spacing="2">
+    01 / COMPONENTS
+  </text>
+</svg>

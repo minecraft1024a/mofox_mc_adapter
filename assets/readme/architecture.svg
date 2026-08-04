@@ -1,0 +1,172 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="440" viewBox="0 0 1200 440"
+     role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">MC Adapter 架构与数据流</title>
+  <desc id="arch-desc">Minecraft 服务器经 mineflayer bridge 通过 WebSocket JSON 帧与 Neo-MoFox 的 mc_adapter 适配器通信；mc_tools 通过 MCBridgeService.call_rpc 调用 27 个工具；mc_chatter 复用 NDFC 会话注入区块上下文。</desc>
+
+  <defs>
+    <marker id="a-brown" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#8B6F47"/>
+    </marker>
+    <marker id="a-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#5BA34A"/>
+    </marker>
+    <marker id="a-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#58A6FF"/>
+    </marker>
+    <marker id="a-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#E5533B"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="440" rx="20" fill="#0E1116" stroke="#1F2630" stroke-width="1"/>
+
+  <text x="48" y="48"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif"
+        font-size="24" font-weight="700" fill="#E6EDF3">
+    架构与数据流
+  </text>
+  <text x="48" y="74"
+        font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+        font-size="13" fill="#7D8590">
+    Minecraft Server  ──MC 协议──▶  mineflayer bridge  ──WebSocket/JSON──▶  Neo-MoFox
+  </text>
+
+  <g id="layer-1" transform="translate(48 110)">
+    <rect width="240" height="280" rx="12" fill="#11161D" stroke="#8B6F47" stroke-width="1.5"/>
+    <rect x="0" y="0" width="240" height="40" rx="12" fill="#1B140E"/>
+    <rect x="0" y="28" width="240" height="12" fill="#1B140E"/>
+    <text x="120" y="26" text-anchor="middle"
+          font-family="-apple-system, 'PingFang SC', sans-serif"
+          font-size="15" font-weight="700" fill="#E6EDF3">Minecraft 服务器</text>
+
+    <text x="120" y="74" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="12" fill="#8B6F47" font-weight="600">Java 26.2 · 协议 776</text>
+
+    <g transform="translate(20 100)">
+      <text x="0" y="0" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600" fill="#C9D1D9">事件源</text>
+      <text x="0" y="22" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#7D8590">· public chat</text>
+      <text x="0" y="42" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#7D8590">· whisper / 私聊</text>
+      <text x="0" y="62" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#7D8590">· 玩家加入 / 离开</text>
+      <text x="0" y="82" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#7D8590">· 方块 / 实体状态</text>
+      <text x="0" y="102" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#7D8590">· 工作站窗口</text>
+    </g>
+
+    <text x="120" y="240" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="11" fill="#7D8590">offline / microsoft</text>
+    <text x="120" y="258" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="11" fill="#7D8590">认证</text>
+  </g>
+
+  <g id="layer-2" transform="translate(336 110)">
+    <rect width="240" height="280" rx="12" fill="#11161D" stroke="#5BA34A" stroke-width="1.5"/>
+    <rect x="0" y="0" width="240" height="40" rx="12" fill="#0F1A0C"/>
+    <rect x="0" y="28" width="240" height="12" fill="#0F1A0C"/>
+    <text x="120" y="26" text-anchor="middle"
+          font-family="-apple-system, 'PingFang SC', sans-serif"
+          font-size="15" font-weight="700" fill="#E6EDF3">server/  bridge</text>
+
+    <text x="120" y="74" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="12" fill="#5BA34A" font-weight="600">Node.js 22 · mineflayer 4</text>
+
+    <g transform="translate(20 100)">
+      <text x="0" y="0" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600" fill="#C9D1D9">职责</text>
+      <text x="0" y="22" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#7D8590">· 连接 MC 服务器</text>
+      <text x="0" y="42" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#7D8590">· 归一化事件为 JSON</text>
+      <text x="0" y="62" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#7D8590">· WebSocket 推送</text>
+      <text x="0" y="82" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#7D8590">· 接收 send_chat / rpc</text>
+      <text x="0" y="102" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#7D8590">· 27 个 RPC 自包含</text>
+    </g>
+
+    <text x="120" y="240" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="11" fill="#7D8590">src/tools/&lt;name&gt;.ts</text>
+    <text x="120" y="258" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="11" fill="#7D8590">FIFO 任务调度器</text>
+  </g>
+
+  <g id="layer-3" transform="translate(624 110)">
+    <rect width="240" height="280" rx="12" fill="#11161D" stroke="#58A6FF" stroke-width="1.5"/>
+    <rect x="0" y="0" width="240" height="40" rx="12" fill="#0C1622"/>
+    <rect x="0" y="28" width="240" height="12" fill="#0C1622"/>
+    <text x="120" y="26" text-anchor="middle"
+          font-family="-apple-system, 'PingFang SC', sans-serif"
+          font-size="15" font-weight="700" fill="#E6EDF3">client/  mc_adapter</text>
+
+    <text x="120" y="74" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="12" fill="#58A6FF" font-weight="600">Neo-MoFox 插件</text>
+
+    <g transform="translate(20 100)">
+      <text x="0" y="0" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600" fill="#C9D1D9">组件</text>
+      <text x="0" y="22" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#7D8590">· MCAdapter (adapter)</text>
+      <text x="0" y="42" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#7D8590">· MCBridgeService</text>
+      <text x="0" y="62" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#7D8590">  (service)</text>
+    </g>
+
+    <g transform="translate(20 168)">
+      <text x="0" y="22" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#7D8590">· send_chat / get_status</text>
+      <text x="0" y="42" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#7D8590">· ping / call_rpc</text>
+      <text x="0" y="62" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#7D8590">· follow_player</text>
+    </g>
+  </g>
+
+  <g id="layer-4" transform="translate(912 110)">
+    <rect width="240" height="135" rx="12" fill="#11161D" stroke="#E5533B" stroke-width="1.5"/>
+    <rect x="0" y="0" width="240" height="40" rx="12" fill="#22120D"/>
+    <rect x="0" y="28" width="240" height="12" fill="#22120D"/>
+    <text x="120" y="26" text-anchor="middle"
+          font-family="-apple-system, 'PingFang SC', sans-serif"
+          font-size="15" font-weight="700" fill="#E6EDF3">tools_plugin/</text>
+
+    <text x="120" y="74" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="12" fill="#E5533B" font-weight="600">27 个 LLM 工具</text>
+
+    <text x="120" y="98" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="11" fill="#7D8590">associated_platforms</text>
+    <text x="120" y="116" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="11" fill="#7D8590">= ["minecraft"]</text>
+  </g>
+
+  <g id="layer-5" transform="translate(912 270)">
+    <rect width="240" height="120" rx="12" fill="#11161D" stroke="#5BA34A" stroke-width="1.5"/>
+    <rect x="0" y="0" width="240" height="40" rx="12" fill="#0F1A0C"/>
+    <rect x="0" y="28" width="240" height="12" fill="#0F1A0C"/>
+    <text x="120" y="26" text-anchor="middle"
+          font-family="-apple-system, 'PingFang SC', sans-serif"
+          font-size="15" font-weight="700" fill="#E6EDF3">mc_chatter/</text>
+
+    <text x="120" y="74" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="12" fill="#5BA34A" font-weight="600">平台专属聊天器</text>
+
+    <text x="120" y="98" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="11" fill="#7D8590">复用 NDFC ConversationSession</text>
+  </g>
+
+  <path d="M288 250 L336 250" stroke="#8B6F47" stroke-width="2" fill="none" marker-end="url(#a-brown)"/>
+  <path d="M576 250 L624 250" stroke="#5BA34A" stroke-width="2" fill="none" marker-end="url(#a-green)"/>
+  <path d="M864 220 L912 178" stroke="#58A6FF" stroke-width="2" fill="none" marker-end="url(#a-blue)"/>
+  <path d="M864 280 L912 322" stroke="#58A6FF" stroke-width="2" fill="none" marker-end="url(#a-blue)"/>
+
+  <g id="protocol-labels" transform="translate(0 404)">
+    <text x="312" y="0" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="11" fill="#8B6F47">MC 协议</text>
+    <text x="600" y="0" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="11" fill="#5BA34A">WebSocket · JSON 文本帧</text>
+    <text x="888" y="0" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="11" fill="#58A6FF">service_api · call_rpc</text>
+  </g>
+</svg>

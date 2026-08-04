@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="360" viewBox="0 0 1200 360"
+     role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">MC Adapter — Neo-MoFox 的 Minecraft 适配套件</title>
+  <desc id="hero-desc">四组件桥接 Minecraft 服务器与 Neo-MoFox：Node.js mineflayer bridge、mc_adapter 适配器、mc_tools 工具集、mc_chatter 聊天器，通过 WebSocket JSON 协议互通。</desc>
+
+  <defs>
+    <linearGradient id="bg-fade" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0E1116"/>
+      <stop offset="1" stop-color="#11161D"/>
+    </linearGradient>
+    <marker id="arrow-brown" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#8B6F47"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#5BA34A"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#58A6FF"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="360" rx="20" fill="url(#bg-fade)"/>
+
+  <g id="motif-blocks" transform="translate(48 48)" opacity="0.95">
+    <rect x="0" y="0" width="14" height="14" rx="2" fill="#5BA34A"/>
+    <rect x="16" y="0" width="14" height="14" rx="2" fill="#8B6F47"/>
+    <rect x="0" y="16" width="14" height="14" rx="2" fill="#E5533B"/>
+    <rect x="16" y="16" width="14" height="14" rx="2" fill="#58A6FF"/>
+  </g>
+
+  <g id="title-block" transform="translate(48 100)">
+    <text x="0" y="0"
+          font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif"
+          font-size="16" font-weight="500" fill="#5BA34A" letter-spacing="3">
+      NEO-MOFOX · MINECRAFT ADAPTER SUITE
+    </text>
+    <text x="0" y="68"
+          font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif"
+          font-size="64" font-weight="700" fill="#E6EDF3" letter-spacing="-1">
+      MC Adapter
+    </text>
+    <text x="0" y="116"
+          font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif"
+          font-size="22" font-weight="400" fill="#C9D1D9">
+      mineflayer bridge + 适配器 + 27 个 LLM 工具 + 平台专属聊天器
+    </text>
+    <text x="0" y="150"
+          font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif"
+          font-size="22" font-weight="400" fill="#C9D1D9">
+      把 Minecraft 接入 Neo-MoFox，让 bot 在生存世界里有手有脚。
+    </text>
+  </g>
+
+  <g id="topology" transform="translate(740 70)">
+    <rect x="0" y="0" width="412" height="240" rx="14" fill="#0A0D12" stroke="#1F2630" stroke-width="1"/>
+
+    <text x="206" y="26" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="12" font-weight="600" fill="#7D8590" letter-spacing="1">
+      DATA FLOW
+    </text>
+
+    <g transform="translate(24 56)">
+      <rect width="100" height="48" rx="6" fill="#151B22" stroke="#8B6F47" stroke-width="1.5"/>
+      <text x="50" y="22" text-anchor="middle"
+            font-family="-apple-system, 'PingFang SC', sans-serif"
+            font-size="12" font-weight="600" fill="#E6EDF3">Minecraft</text>
+      <text x="50" y="38" text-anchor="middle"
+            font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+            font-size="10" fill="#7D8590">Java 26.2</text>
+    </g>
+
+    <g transform="translate(24 168)">
+      <rect width="100" height="48" rx="6" fill="#151B22" stroke="#5BA34A" stroke-width="1.5"/>
+      <text x="50" y="22" text-anchor="middle"
+            font-family="-apple-system, 'PingFang SC', sans-serif"
+            font-size="12" font-weight="600" fill="#E6EDF3">server/</text>
+      <text x="50" y="38" text-anchor="middle"
+            font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+            font-size="10" fill="#7D8590">mineflayer</text>
+    </g>
+
+    <g transform="translate(156 112)">
+      <rect width="100" height="48" rx="6" fill="#151B22" stroke="#58A6FF" stroke-width="1.5"/>
+      <text x="50" y="22" text-anchor="middle"
+            font-family="-apple-system, 'PingFang SC', sans-serif"
+            font-size="12" font-weight="600" fill="#E6EDF3">client/</text>
+      <text x="50" y="38" text-anchor="middle"
+            font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+            font-size="10" fill="#7D8590">mc_adapter</text>
+    </g>
+
+    <g transform="translate(288 56)">
+      <rect width="100" height="48" rx="6" fill="#151B22" stroke="#E5533B" stroke-width="1.5"/>
+      <text x="50" y="22" text-anchor="middle"
+            font-family="-apple-system, 'PingFang SC', sans-serif"
+            font-size="12" font-weight="600" fill="#E6EDF3">tools_plugin/</text>
+      <text x="50" y="38" text-anchor="middle"
+            font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+            font-size="10" fill="#7D8590">27 tools</text>
+    </g>
+
+    <g transform="translate(288 168)">
+      <rect width="100" height="48" rx="6" fill="#151B22" stroke="#5BA34A" stroke-width="1.5"/>
+      <text x="50" y="22" text-anchor="middle"
+            font-family="-apple-system, 'PingFang SC', sans-serif"
+            font-size="12" font-weight="600" fill="#E6EDF3">mc_chatter/</text>
+      <text x="50" y="38" text-anchor="middle"
+            font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+            font-size="10" fill="#7D8590">NDFC 会话</text>
+    </g>
+
+    <path d="M74 168 L74 108" stroke="#8B6F47" stroke-width="1.5" fill="none" marker-end="url(#arrow-brown)"/>
+    <path d="M124 192 L156 148" stroke="#5BA34A" stroke-width="1.5" fill="none" marker-end="url(#arrow-green)"/>
+    <path d="M256 124 L288 80" stroke="#58A6FF" stroke-width="1.5" fill="none" marker-end="url(#arrow-blue)"/>
+    <path d="M256 148 L288 192" stroke="#58A6FF" stroke-width="1.5" fill="none" marker-end="url(#arrow-blue)"/>
+
+    <text x="140" y="230" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="11" fill="#7D8590">WebSocket · JSON 帧</text>
+  </g>
+
+  <g id="metadata" transform="translate(48 312)">
+    <text x="0" y="0"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="13" fill="#7D8590">
+      Node.js 22+ · Python 3 (Neo-MoFox) · mineflayer 4 · minecraft-data 3.112
+    </text>
+    <text x="1104" y="-10" text-anchor="end"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="13" fill="#5BA34A">
+      v1.0
+    </text>
+  </g>
+</svg>
