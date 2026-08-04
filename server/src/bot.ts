@@ -470,6 +470,62 @@ export default class MCBot extends EventEmitter {
         this.scheduleReconnect();
       }
     });
+
+    // ------------------------------------------------------------------
+    // pathfinder 事件：维护 _gotoState / _followState 的真实活跃状态。
+    // 之前没监听这些事件，导致 status 永远显示 going=true，且卡死时
+    // 无法区分"到达 / 不可达 / 卡住"。这里把三种关键事件都接上：
+    // - goal_reached: 到达目标，标记 active=false，记录到达原因。
+    // - path_stop:    被主动 stop 或 pathfinder 内部停止（如不可达），
+    //                  若非主动 restart/manual，则标记为 stopped。
+    // - path_reset    reason='stuck':  寻路卡住，pathfinder 会重算；
+    //                  这里仅打日志，不直接改状态（重算可能仍成功）。
+    // ------------------------------------------------------------------
+    bot.on('goal_reached', () => {
+      if (this._gotoState && this._gotoState.active) {
+        this._gotoState.active = false;
+        this._gotoState.lastStopReason = 'goal_reached';
+        this._gotoState.updatedAt = Date.now();
+        console.log(
+          `[bot] 寻路到达 (${this._gotoState.x},${this._gotoState.y},${this._gotoState.z})`
+        );
+      }
+      if (this._followState && this._followState.active) {
+        // GoalFollow 是动态目标，到达 range 内算到达，但 pathfinder 不会
+        // 对动态 goal 触发 goal_reached（除非目标静止）。这里只更新原因，
+        // 不关闭跟随——跟随是持续任务，由 stop_follow / 目标离开终止。
+        this._followState.updatedAt = Date.now();
+      }
+    });
+
+    bot.on('path_stop', () => {
+      // path_stop 在 setGoal(null) / stop() / 不可达时触发。
+      // 注意：stopGotoInternal / stopFollowingInternal 在 resetGoal=true 时
+      // 会调用 pathfinder.stop() / setGoal(null)，从而触发本事件——
+      // 此时状态已被调用方置为 inactive，这里避免覆盖 manual/restart 原因。
+      if (this._gotoState && this._gotoState.active) {
+        this._gotoState.active = false;
+        this._gotoState.lastStopReason = 'path_stop';
+        this._gotoState.updatedAt = Date.now();
+        console.log(
+          `[bot] 寻路停止 (${this._gotoState.x},${this._gotoState.y},${this._gotoState.z}) reason=path_stop`
+        );
+      }
+      if (this._followState && this._followState.active) {
+        this._followState.active = false;
+        this._followState.lastStopReason = 'path_stop';
+        this._followState.updatedAt = Date.now();
+        console.log(`[bot] 跟随停止 ${this._followState.username} reason=path_stop`);
+      }
+    });
+
+    bot.on('path_reset', (reason: string) => {
+      // 卡住时 pathfinder 会以 reason='stuck' 重算；其他原因包括 block_updated
+      // 等。仅 stuck 需要记录，避免状态查询时被"卡住"误导。
+      if (reason === 'stuck') {
+        console.warn(`[bot] pathfinder 报告 stuck，将重算寻路`);
+      }
+    });
   }
 
   private scheduleReconnect(): void {
@@ -785,8 +841,9 @@ export default class MCBot extends EventEmitter {
     const Movements = this._pathfinderNs.Movements;
     const GoalFollow = this._pathfinderNs.goals.GoalFollow;
     // Movements 描述 pathfinder 允许的动作集合（挖掘/放置/游泳等）。
-    // 使用默认配置，未来可按需暴露参数（如禁用挖掘）。
-    const movements = new Movements(this.bot);
+    // 通过 buildMovements 打开 parkour / sprinting / canDig / canOpenDoors
+    // 等常用开关，避免 bot 遇墙卡死。
+    const movements = this.buildMovements();
     pathfinder.setMovements(movements);
     const goal = new GoalFollow(entity, range);
     pathfinder.setGoal(goal, true);
@@ -849,6 +906,69 @@ export default class MCBot extends EventEmitter {
   // ------------------------------------------------------------------
 
   /**
+   * 构造 pathfinder 的 Movements（允许动作集合）。
+   *
+   * mineflayer-pathfinder 默认 Movements 比较保守（allowParkour=false、
+   * allowSprinting=false、canOpenDoors=false），bot 遇到普通围墙/门/跳跳跑
+   * 地形就会卡死。这里按 bot 的能力打开常用开关：
+   * - allowSprinting / allowParkour：允许疾跑和跳跳跑，跨越 3-4 格缝隙。
+   * - canDig：允许挖挡路的方块（默认 false，会绕远路或卡死）。
+   * - canOpenDoors：允许开门穿过门。
+   * - allow1by1towers：允许搭方块上去（消耗背包方块）。
+   * - allowFreeMotion：允许自由落体下落（maxDropDown 内），避免绕大弯。
+   * - dontMineUnderFallingBlock：安全策略，避免挖塌头顶重力方块。
+   *
+   * 同时配置 thinkTimeout / tickTimeout：避免单次寻路卡死主线程。
+   */
+  private buildMovements(): unknown {
+    if (!this.bot || !this._pathfinderNs) {
+      throw new Error('buildMovements: bot 未连接或 pathfinder 未就绪');
+    }
+    const Movements = this._pathfinderNs.Movements;
+    const movements = new Movements(this.bot) as {
+      allowSprinting: boolean;
+      allowParkour: boolean;
+      canDig: boolean;
+      canOpenDoors: boolean;
+      allow1by1towers: boolean;
+      allowFreeMotion: boolean;
+      dontMineUnderFallingBlock: boolean;
+      dontCreateFlow: boolean;
+      maxDropDown: number;
+      digCost: number;
+      placeCost: number;
+    };
+    movements.allowSprinting = true;
+    movements.allowParkour = true;
+    movements.canDig = true;
+    movements.canOpenDoors = true;
+    movements.allow1by1towers = true;
+    movements.allowFreeMotion = true;
+    movements.dontMineUnderFallingBlock = true;
+    movements.dontCreateFlow = true;
+    // 限制下落高度，避免从悬崖跳下摔死；4 格内通常安全。
+    if (movements.maxDropDown < 4) movements.maxDropDown = 4;
+    // 挖掘代价适度提高，鼓励绕路优先于挖穿。
+    movements.digCost = 4;
+    movements.placeCost = 8;
+
+    // 同时设置 pathfinder 的思考超时，避免单次寻路卡死主线程。
+    const pathfinder = (this.bot as unknown as {
+      pathfinder?: {
+        thinkTimeout: number;
+        tickTimeout: number;
+      };
+    }).pathfinder;
+    if (pathfinder) {
+      // 总思考时间上限 5s，超过则返回 partial path（再让 path_reset 重算）。
+      pathfinder.thinkTimeout = 5000;
+      // 每 tick 思考上限 40ms（保留 10ms 给其他逻辑），避免拖慢服务器 tick。
+      pathfinder.tickTimeout = 40;
+    }
+    return movements;
+  }
+
+  /**
    * 寻路到指定坐标。
    *
    * 实现：根据 mode 选择不同 pathfinder goal：
@@ -882,9 +1002,10 @@ export default class MCBot extends EventEmitter {
     // 停止已有寻路（如有），再设置新目标
     this.stopGotoInternal('restart', false);
 
-    const Movements = this._pathfinderNs.Movements;
     const goals = this._pathfinderNs.goals;
-    const movements = new Movements(this.bot);
+    // Movements 描述 pathfinder 允许的动作集合；通过 buildMovements 打开
+    // parkour / sprinting / canDig / canOpenDoors 等常用开关，避免遇墙卡死。
+    const movements = this.buildMovements();
     pathfinder.setMovements(movements);
 
     let goal: unknown;
