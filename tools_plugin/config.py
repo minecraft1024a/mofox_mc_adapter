@@ -136,6 +136,17 @@ class MCToolsConfig(BaseConfig):
                 tag="tool",
             )
 
+        @config_section("collect_item", title="收集物品", tag="tool")
+        class CollectItemSection(SectionBase):
+            """收集物品工具开关。"""
+
+            enabled: bool = Field(
+                default=True,
+                description="是否将收集物品工具暴露给 LLM",
+                label="启用收集物品工具",
+                tag="tool",
+            )
+
         @config_section("goto_position", title="前往坐标", tag="tool")
         class GotoPositionSection(SectionBase):
             """前往坐标工具开关。"""
@@ -144,6 +155,17 @@ class MCToolsConfig(BaseConfig):
                 default=True,
                 description="是否将前往坐标工具暴露给 LLM",
                 label="启用前往坐标工具",
+                tag="tool",
+            )
+
+        @config_section("goto_nearest", title="前往最近目标", tag="tool")
+        class GotoNearestSection(SectionBase):
+            """前往最近目标工具开关。"""
+
+            enabled: bool = Field(
+                default=True,
+                description="是否将前往最近目标工具暴露给 LLM",
+                label="启用前往最近目标工具",
                 tag="tool",
             )
 
@@ -224,6 +246,17 @@ class MCToolsConfig(BaseConfig):
                 tag="tool",
             )
 
+        @config_section("explore_area", title="探索区域", tag="tool")
+        class ExploreAreaSection(SectionBase):
+            """探索区域工具开关。"""
+
+            enabled: bool = Field(
+                default=True,
+                description="是否将探索区域工具暴露给 LLM",
+                label="启用探索区域工具",
+                tag="tool",
+            )
+
         @config_section("drop_item", title="丢弃物品", tag="tool")
         class DropItemSection(SectionBase):
             """丢弃物品工具开关。"""
@@ -232,6 +265,17 @@ class MCToolsConfig(BaseConfig):
                 default=True,
                 description="是否将丢弃物品工具暴露给 LLM",
                 label="启用丢弃物品工具",
+                tag="tool",
+            )
+
+        @config_section("do_task", title="挖掘任务", tag="tool")
+        class DoTaskSection(SectionBase):
+            """挖掘任务工具开关。"""
+
+            enabled: bool = Field(
+                default=True,
+                description="是否将挖掘任务工具暴露给 LLM",
+                label="启用挖掘任务工具",
                 tag="tool",
             )
 
@@ -387,7 +431,9 @@ class MCToolsConfig(BaseConfig):
             default_factory=GetSurroundingsSection
         )
         break_block: BreakBlockSection = Field(default_factory=BreakBlockSection)
+        collect_item: CollectItemSection = Field(default_factory=CollectItemSection)
         goto_position: GotoPositionSection = Field(default_factory=GotoPositionSection)
+        goto_nearest: GotoNearestSection = Field(default_factory=GotoNearestSection)
         craft_item: CraftItemSection = Field(default_factory=CraftItemSection)
         attack_entity: AttackEntitySection = Field(default_factory=AttackEntitySection)
         interact_entity: InteractEntitySection = Field(
@@ -399,7 +445,9 @@ class MCToolsConfig(BaseConfig):
         use_item: UseItemSection = Field(default_factory=UseItemSection)
         place_block: PlaceBlockSection = Field(default_factory=PlaceBlockSection)
         equip_item: EquipItemSection = Field(default_factory=EquipItemSection)
+        explore_area: ExploreAreaSection = Field(default_factory=ExploreAreaSection)
         drop_item: DropItemSection = Field(default_factory=DropItemSection)
+        do_task: DoTaskSection = Field(default_factory=DoTaskSection)
         set_controls: SetControlsSection = Field(default_factory=SetControlsSection)
         look_at: LookAtSection = Field(default_factory=LookAtSection)
         run_command: RunCommandSection = Field(default_factory=RunCommandSection)

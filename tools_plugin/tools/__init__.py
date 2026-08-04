@@ -20,14 +20,18 @@ from .activate_block import ActivateBlockTool
 from .advanced_entity_action import AdvancedEntityActionTool
 from .attack_entity import AttackEntityTool
 from .break_block import BreakBlockTool
+from .collect_item import CollectItemTool
 from .container_action import ContainerActionTool
 from .communication_action import CommunicationActionTool
 from .craft_item import CraftItemTool
+from .do_task import DoTaskTool
 from .drop_item import DropItemTool
 from .equip_item import EquipItemTool
+from .explore_area import ExploreAreaTool
 from .follow_player import FollowPlayerTool
 from .get_status import GetStatusTool
 from .get_surroundings import GetSurroundingsTool
+from .goto_nearest import GotoNearestTool
 from .goto_position import GotoPositionTool
 from .interact_entity import InteractEntityTool
 from .item_transfer import ItemTransferTool
@@ -50,8 +54,14 @@ __all__ = [
     "ViewInventoryTool",
     "GetSurroundingsTool",
     "BreakBlockTool",
+    "CollectItemTool",
+    "GotoNearestTool",
     "GotoPositionTool",
     "CraftItemTool",
+    "DoTaskTool",
+    "DropItemTool",
+    "EquipItemTool",
+    "ExploreAreaTool",
     "AttackEntityTool",
     "InteractEntityTool",
     "AdvancedEntityActionTool",

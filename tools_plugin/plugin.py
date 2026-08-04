@@ -9,6 +9,10 @@
 - GetSurroundingsTool：查看周围方块与实体。
 - BreakBlockTool：破坏指定坐标方块。
 - GotoPositionTool：寻路到指定坐标。
+- GotoNearestTool：寻路到最近的指定方块或实体。
+- CollectItemTool：收集附近的指定掉落物。
+- ExploreAreaTool：在指定区域自动探索。
+- DoTaskTool：挖掘指定方块并拾取掉落物。
 - CraftItemTool：合成指定物品。
 - AttackEntityTool：攻击指定实体（左键攻击）。
 - InteractEntityTool：与实体交互（右键/骑乘/下马）。
@@ -53,14 +57,18 @@ from .tools import (
     AdvancedEntityActionTool,
     AttackEntityTool,
     BreakBlockTool,
+    CollectItemTool,
     ContainerActionTool,
     CommunicationActionTool,
     CraftItemTool,
+    DoTaskTool,
     DropItemTool,
     EquipItemTool,
+    ExploreAreaTool,
     FollowPlayerTool,
     GetStatusTool,
     GetSurroundingsTool,
+    GotoNearestTool,
     GotoPositionTool,
     InteractEntityTool,
     ItemTransferTool,
@@ -95,9 +103,10 @@ class MCToolsPlugin(BasePlugin):
         "Minecraft 平台工具集：跟随玩家、获取状态、查看背包、查看周围、"
         "破坏方块、前往坐标、合成物品、攻击实体、交互实体、激活方块、"
         "使用物品、放置方块、装备物品、丢弃物品、按键控制、看向、"
-        "执行命令、容器操作、睡觉、挥动手臂。强依赖 mc_adapter 插件已加载。"
+        "执行命令、容器操作、睡觉、挥动手臂、前往最近目标、收集物品、"
+        "探索区域、挖掘任务。强依赖 mc_adapter 插件已加载。"
     )
-    plugin_version: str = "1.1.0"
+    plugin_version: str = "1.2.0"
     plugin_author: str = "MoFox Team"
 
     configs: list[type] = [MCToolsConfig]
@@ -128,10 +137,16 @@ class MCToolsPlugin(BasePlugin):
             components.append(GetSurroundingsTool)
         if config.tools.break_block.enabled:
             components.append(BreakBlockTool)
+        if config.tools.collect_item.enabled:
+            components.append(CollectItemTool)
         if config.tools.goto_position.enabled:
             components.append(GotoPositionTool)
+        if config.tools.goto_nearest.enabled:
+            components.append(GotoNearestTool)
         if config.tools.craft_item.enabled:
             components.append(CraftItemTool)
+        if config.tools.do_task.enabled:
+            components.append(DoTaskTool)
         if config.tools.attack_entity.enabled:
             components.append(AttackEntityTool)
         if config.tools.interact_entity.enabled:
@@ -144,6 +159,8 @@ class MCToolsPlugin(BasePlugin):
             components.append(PlaceBlockTool)
         if config.tools.equip_item.enabled:
             components.append(EquipItemTool)
+        if config.tools.explore_area.enabled:
+            components.append(ExploreAreaTool)
         if config.tools.drop_item.enabled:
             components.append(DropItemTool)
         if config.tools.set_controls.enabled:
@@ -190,10 +207,16 @@ class MCToolsPlugin(BasePlugin):
                 enabled_list.append("get_surroundings")
             if config.tools.break_block.enabled:
                 enabled_list.append("break_block")
+            if config.tools.collect_item.enabled:
+                enabled_list.append("collect_item")
             if config.tools.goto_position.enabled:
                 enabled_list.append("goto_position")
+            if config.tools.goto_nearest.enabled:
+                enabled_list.append("goto_nearest")
             if config.tools.craft_item.enabled:
                 enabled_list.append("craft_item")
+            if config.tools.do_task.enabled:
+                enabled_list.append("do_task")
             if config.tools.attack_entity.enabled:
                 enabled_list.append("attack_entity")
             if config.tools.interact_entity.enabled:
@@ -206,6 +229,8 @@ class MCToolsPlugin(BasePlugin):
                 enabled_list.append("place_block")
             if config.tools.equip_item.enabled:
                 enabled_list.append("equip_item")
+            if config.tools.explore_area.enabled:
+                enabled_list.append("explore_area")
             if config.tools.drop_item.enabled:
                 enabled_list.append("drop_item")
             if config.tools.set_controls.enabled:

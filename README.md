@@ -20,7 +20,8 @@ Minecraft Server  <──MC 协议──>  mineflayer bot  <──WebSocket/JSON
 
 - **server**（bridge）：mineflayer 封装，暴露 WebSocket JSON 协议。基础 RPC
   （ping/get_status/send_chat）+ 工具 RPC（follow_player/view_inventory/
-  get_surroundings/break_block/goto_position/craft_item）。所有 RPC 处理器
+  get_surroundings/break_block/goto_position/craft_item/goto_nearest/
+  collect_item/explore_area/do_task）。所有 RPC 处理器
   在 `server/src/tools/<name>.ts` 中自包含实现，直接调用 mineflayer API。
 - **client**（mc_adapter 插件）：Neo-MoFox 适配器 + 服务。
   - `MCAdapter`：WebSocket 客户端，桥接 chat/whisper/system_message 事件。
@@ -73,6 +74,7 @@ ln -s /path/to/mc_adapter/tools_plugin plugins/mc_tools
 - ✅ 通过 Neo-MoFox 触发 Bot 发送公共聊天
 - ✅ 跟随玩家 / 获取状态 / 查看背包 / 查看周围
 - ✅ 破坏方块 / 前往坐标 / 合成物品
+- ✅ 前往最近目标 / 收集物品 / 探索区域 / 挖掘任务
 
 ### 5. 扩展工具
 

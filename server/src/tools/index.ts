@@ -33,14 +33,18 @@ import { activateBlockHandler } from './activate_block.js';
 import { advancedEntityActionHandler } from './advanced_entity_action.js';
 import { attackEntityHandler } from './attack_entity.js';
 import { breakBlockHandler } from './break_block.js';
+import { collectItemHandler } from './collect_item.js';
 import { containerActionHandler } from './container_action.js';
 import { communicationActionHandler } from './communication_action.js';
 import { craftItemHandler } from './craft_item.js';
+import { doTaskHandler } from './do_task.js';
 import { dropItemHandler } from './drop_item.js';
 import { equipItemHandler } from './equip_item.js';
+import { exploreAreaHandler } from './explore_area.js';
 import { followPlayerHandler } from './follow_player.js';
 import { getChunkContextHandler } from './get_chunk_context.js';
 import { getSurroundingsHandler } from './get_surroundings.js';
+import { gotoNearestHandler } from './goto_nearest.js';
 import { gotoPositionHandler } from './goto_position.js';
 import { interactEntityHandler } from './interact_entity.js';
 import { itemTransferHandler } from './item_transfer.js';
@@ -53,6 +57,7 @@ import { setControlsHandler } from './set_controls.js';
 import { sleepActionHandler } from './sleep_action.js';
 import { swingArmHandler } from './swing_arm.js';
 import { survivalActionHandler } from './survival_action.js';
+import { taskSchedulerStatusHandler } from './task_scheduler_rpc.js';
 import { useItemHandler } from './use_item.js';
 import { viewInventoryHandler } from './view_inventory.js';
 import { workstationActionHandler } from './workstation_action.js';
@@ -75,6 +80,12 @@ export const TOOL_HANDLERS: Record<string, RpcHandler> = {
   get_surroundings: getSurroundingsHandler,
   break_block: breakBlockHandler,
   goto_position: gotoPositionHandler,
+  goto_nearest: gotoNearestHandler,
+  collect_item: collectItemHandler,
+  explore_area: exploreAreaHandler,
+  do_task: doTaskHandler,
+  // ---- 调度器状态诊断（仅供 Python 端使用，不暴露给 LLM）----
+  task_scheduler_status: taskSchedulerStatusHandler,
   craft_item: craftItemHandler,
   // ---- 原版 MC 交互能力（左右键/交互/按键/命令）----
   attack_entity: attackEntityHandler,

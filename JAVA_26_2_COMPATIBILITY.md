@@ -50,6 +50,25 @@ Mineflayer 已支持连接 Java 26.2 服务器。
 创造模式直接改背包、命令方块配置和管理员协议操作不属于原版生存动作；
 具备权限的服务器命令可通过 `run_command` 执行。
 
+## 高层工具(4)
+
+四款高层任务工具(goto_nearest / collect_item / explore_area / do_task)
+由 `server/src/task_scheduler.ts` 的中央 FIFO 调度器统一管理:
+
+| 工具 | 操作 | 与 26.2 的关系 |
+| --- | --- | --- |
+| `goto_nearest` | goto/stop/status | 寻路目标为方块或实体,与 26.2 协议无关 |
+| `collect_item` | collect/stop/status | 依赖 playerCollect 事件(协议包) |
+| `explore_area` | start/stop/status | 随机探索点由 pathfinder 寻路 |
+| `do_task` | start/stop/status | 挖掘计数依赖 diggingCompleted(协议包),挖掘中止不计 |
+
+- 同一时刻只有一个任务在运行(纯 FIFO 排队);`stop` 停止当前任务并立即
+  启动队列中的下一个;`cancel` 仅移除未开始的任务。
+- `quit()` 时调度器以 `bot_disconnected` 终止运行中任务并清空队列;意外掉线('end')仅 goto/explore 经 waitGotoDone 以 `bot_disconnected` 结束,collect/do_task 依靠各自超时兜底。
+- 26.2 连接阻塞器与既有工具相同:仍需
+  `require('minecraft-data')('26.2') !== null` 验证通过后才能实机验证
+  上述事件在新协议版本下的行为。
+
 ## 解除连接阻塞
 
 满足以下任一条件后才能启用并验证 26.2 连接：
