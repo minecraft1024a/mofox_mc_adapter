@@ -31,6 +31,13 @@ export const runCommandHandler: RpcHandler = async (bot: MCBot, args) => {
   const raw = String(args?.command ?? '').trim();
   if (!raw) throw new Error('run_command: 需要 command 参数');
 
+  // 安全校验：按 security 配置（白名单/黑名单）拦截危险命令。
+  // validateCommand 返回 {ok:false, reason} 时直接抛错，不发送到服务器。
+  const check = bot.validateCommand(raw);
+  if (!check.ok) {
+    throw new Error(`run_command: 命令被拒绝 - ${check.reason}`);
+  }
+
   const command = raw.startsWith('/') ? raw : `/${raw}`;
   b.chat(command);
   return { sent: true, command };

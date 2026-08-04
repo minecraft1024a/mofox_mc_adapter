@@ -148,6 +148,18 @@ export interface BridgeConfig {
     hideErrors: boolean;
     /** 可选的服务端主世界目录，用于只读获取原版结构 NBT。 */
     world_path: string;
+    /** 可选的自定义皮肤 PNG 路径（离线模式生效，其他玩家可见需同网段访问） */
+    skin_path?: string;
+    /** 皮肤服务监听地址（默认 127.0.0.1） */
+    skin_host?: string;
+    /** 皮肤服务端口（默认 8098） */
+    skin_port?: number;
+    /**
+     * Forge 兼容模式（默认 false）：
+     * 开启后注入 \0FML3 标记尝试通过 Forge 服务器的客户端 mod 校验。
+     * 注意：仅对"不强制 mod 列表匹配"的 Forge 服务器有效，严格校验仍会被拒。
+     */
+    forge_mode?: boolean;
   };
   bridge: {
     host: string;
@@ -159,5 +171,13 @@ export interface BridgeConfig {
     enabled: boolean;
     interval: number;
     max_attempts: number;
+  };
+  security: {
+    /** run_command 白名单开关：true 时仅允许 command_whitelist 中的命令前缀 */
+    command_whitelist_enabled: boolean;
+    /** 允许的命令前缀列表（不含 '/'），如 ['tp','give','gamemode','time','weather'] */
+    command_whitelist: string[];
+    /** 危险命令前缀黑名单：即使白名单关闭也拒绝（如 ban/kill/op/deop） */
+    command_blacklist: string[];
   };
 }

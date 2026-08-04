@@ -18,6 +18,7 @@
 import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
 import type MCBot from '../bot.js';
+import { autoEquipBestTool } from '../utils.js';
 import type { RpcHandler } from './index.js';
 
 const digQueues = new WeakMap<Bot, Promise<void>>();
@@ -71,6 +72,14 @@ export const breakBlockHandler: RpcHandler = async (bot: MCBot, args) => {
 
   const previous = digQueues.get(b) ?? Promise.resolve();
   const queuedDig = previous.catch(() => undefined).then(async () => {
+    // 挖掘前自动装备对该方块最优的工具（pathfinder.bestHarvestTool）。
+    // 装备失败仅告警，不阻断挖掘（徒手也能挖，只是慢）。
+    try {
+      await autoEquipBestTool(b, block);
+    } catch (e) {
+      const err = e as Error;
+      console.warn(`[break_block] 自动装备工具失败: ${err?.message || err}`);
+    }
     const start = Date.now();
     await b.dig(block, forceLook, 'auto');
     const elapsed = Date.now() - start;
