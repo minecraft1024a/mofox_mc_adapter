@@ -79,3 +79,6 @@ class MCGoalAgentConfig(BaseConfig):
             label="触发关键词",
             tag="agent",
         )
+
+    plugin: PluginSection = Field(default_factory=PluginSection)
+    agent: AgentSection = Field(default_factory=AgentSection)

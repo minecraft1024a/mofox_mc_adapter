@@ -26,7 +26,7 @@ import asyncio
 import time
 from typing import TYPE_CHECKING, Any
 
-from src.app.plugin_system.api import agent_api
+from src.app.plugin_system.api import agent_api, send_api
 from src.app.plugin_system.api.log_api import get_logger
 from src.kernel.concurrency import get_task_manager
 
@@ -81,6 +81,7 @@ class GoalAgentManager:
         *,
         max_steps: int = _DEFAULT_MAX_STEPS,
         created_by: str = "user",
+        goal_id: str | None = None,
     ) -> str:
         """启动一个新目标。
 
@@ -92,13 +93,14 @@ class GoalAgentManager:
             objective: 自然语言目标描述。
             max_steps: 最大 ReAct 步数。
             created_by: 发起者标识。
+            goal_id: 可选的已有目标 ID；重启恢复时用于原地续跑。
 
         Returns:
             新建的 ``goal_id``。
         """
         import uuid
 
-        goal_id = f"goal_{uuid.uuid4().hex[:12]}"
+        goal_id = goal_id or f"goal_{uuid.uuid4().hex[:12]}"
         logger.info(
             f"启动目标 {goal_id}：{objective}（stream={stream_id}, max_steps={max_steps}）"
         )
@@ -241,10 +243,11 @@ class GoalAgentManager:
                     objective=record.objective,
                     max_steps=record.max_steps,
                     created_by=record.created_by,
+                    goal_id=record.goal_id,
                 )
                 recovered += 1
             except Exception:  # noqa: BLE001 - 恢复失败不阻断其他目标
-                logger.exception(f"恢复目标 {record.goal_id} 失败")
+                logger.error(f"恢复目标 {record.goal_id} 失败", exc_info=True)
         logger.info(f"共恢复 {recovered} 个未完成目标")
         return recovered
 
@@ -295,8 +298,43 @@ class GoalAgentManager:
                 created_by=created_by,
             )
             logger.info(f"目标 {goal_id} 执行结束：success={success}, result={result}")
-        except Exception:  # noqa: BLE001 - 后台任务异常兜底
-            logger.exception(f"目标 {goal_id} 后台执行异常")
+            conclusion = (
+                str(result.get("conclusion", "")).strip()
+                if isinstance(result, dict)
+                else str(result).strip()
+            )
+            steps = result.get("steps") if isinstance(result, dict) else None
+            state = result.get("state") if isinstance(result, dict) else None
+            state_text = (
+                "目标取消"
+                if state == GoalState.CANCELLED.value
+                else "目标完成"
+                if success
+                else "目标失败"
+            )
+            detail_lines = [f"[{state_text}] #{goal_id}", f"目标：{objective}"]
+            if conclusion:
+                detail_lines.append(f"结果：{conclusion}")
+            if isinstance(steps, int):
+                detail_lines.append(f"执行步骤：{steps}")
+            try:
+                await send_api.send_text("\n".join(detail_lines), stream_id)
+            except Exception:  # noqa: BLE001 - 通知失败不改变目标结果
+                logger.warning(f"发送目标 {goal_id} 最终结果失败", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - 后台任务异常兜底
+            logger.error(f"目标 {goal_id} 后台执行异常", exc_info=True)
+            await self._store.update_state(
+                goal_id,
+                GoalState.FAILED,
+                f"执行异常: {exc}",
+            )
+            try:
+                await send_api.send_text(
+                    f"[目标失败] #{goal_id}\n目标：{objective}\n执行异常：{exc}",
+                    stream_id,
+                )
+            except Exception:  # noqa: BLE001 - 通知失败不遮蔽原异常
+                logger.warning(f"发送目标 {goal_id} 异常通知失败", exc_info=True)
         finally:
             async with self._lock:
                 self._running_tasks.pop(goal_id, None)

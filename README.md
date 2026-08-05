@@ -15,13 +15,14 @@
 
 Neo-MoFox 的 Minecraft 适配套件。把 Minecraft 服务器接入 Neo-MoFox 聊天框架，让 bot 在生存世界里有手有脚——能聊天、能跟随、能挖矿、能合成、能工作站、能探索任务。
 
-四个子项目各司其职：
+五个子项目各司其职：
 
 ```
 mc_adapter/
 ├── server/         # Node.js + mineflayer 桥接进程（连 MC 服务器，暴露 WebSocket JSON）
 ├── client/         # Neo-MoFox 插件 mc_adapter（适配器 + MCBridgeService）
 ├── tools_plugin/   # Neo-MoFox 插件 mc_tools（27 个 LLM 工具）
+├── goal_agent_plugin/ # Neo-MoFox 插件 mc_goal_agent（长线目标代理）
 └── mc_chatter/     # Neo-MoFox 插件 mc_chatter（平台专属聊天器，复用 NDFC 会话）
 ```
 
@@ -63,6 +64,10 @@ MC 平台专属 LLM 工具集，是 bot 的"技能包"。27 个 `BaseTool` 子�
 
 把原 `mc_tools` 的「区块上下文注入器」独立成完整聊天器，是 bot 的"嘴和脑"。`MCChatter` 复用 NDFC `ConversationSession` 主会话逻辑，每轮循环顶部通过 `MCBridgeService` 拉取当前区块快照，刷新为 stream 私有 `actor` reminder，NDFC `create_request(with_reminder="actor")` 时自动拾取，让 LLM 始终看到 bot 周围的世界。`MCSendTextAction` 重新实现 `send_text`，通过 `send_api.send_text` 走适配器出站路径发送纯文本（MC 没有 reply/at 概念）。`MCPreprocessBypassHandler` 订阅 `neo_default_chatter:preprocess`，以 `weight=3` 先于概率门与 sub_agent 判定执行，MC 平台消息直接放行。强依赖 `mc_adapter`（拉取区块上下文）与 `neo_default_chatter`（提供会话工厂），均通过 `service_api` 软查找，未就绪时 chatter 产出 `Failure` 退出。
 
+### goal_agent_plugin（mc_goal_agent 插件）
+
+Minecraft 长线目标代理，继承框架 `BaseAgent`，使用 `TaskManager` 在后台运行有界 ReAct 循环。Agent 动态收集 MC 平台工具作为私有 usables，并通过私有 `complete_goal` 工具显式结束目标，不依赖自然语言关键词猜测完成状态；同时支持多目标并发、持久化、重启恢复、取消和进度通知。
+
 ---
 
 <p align="center">
@@ -92,15 +97,16 @@ ln -s /path/to/mc_adapter/client plugins/mc_adapter
 
 Neo-MoFox 启动后自动加载 `mc_adapter` 插件，并在首次启动时生成 `config/plugins/mc_adapter/config.toml`。详见 [client/README.md](client/README.md)。
 
-### 3. 部署 tools_plugin 与 mc_chatter
+### 3. 部署 tools_plugin、mc_chatter 与 goal_agent_plugin
 
 ```bash
 # 在 Neo-MoFox 根目录
 ln -s /path/to/mc_adapter/tools_plugin plugins/mc_tools
 ln -s /path/to/mc_adapter/mc_chatter plugins/mc_chatter
+ln -s /path/to/mc_adapter/goal_agent_plugin plugins/mc_goal_agent
 ```
 
-详见 [tools_plugin/README.md](tools_plugin/README.md) 与 [mc_chatter/README.md](mc_chatter/README.md)。
+详见 [tools_plugin/README.md](tools_plugin/README.md)、[mc_chatter/README.md](mc_chatter/README.md) 与 [goal_agent_plugin/README.md](goal_agent_plugin/README.md)。
 
 ---
 
@@ -121,6 +127,7 @@ ln -s /path/to/mc_adapter/mc_chatter plugins/mc_chatter
 - ✅ 前往最近目标 / 收集物品 / 探索区域 / 挖掘任务
 - ✅ 工作站（熔炉 / 附魔 / 铁砧 / 交易 / 通用窗口）
 - ✅ 平台专属聊天器，每轮自动注入区块上下文
+- ✅ 长线目标代理，通过显式完成工具结束有界 ReAct 循环
 
 ### 27 个 LLM 工具
 
@@ -134,6 +141,38 @@ ln -s /path/to/mc_adapter/mc_chatter plugins/mc_chatter
 | 高阶动作 | `advanced_entity_action` · `player_action` · `observation_action` · `follow_player` · `goto_position` |
 
 完整工具表与 RPC 参数见 [tools_plugin/README.md](tools_plugin/README.md)。
+
+### 扩展客户端类型（Forge / NeoForge / Fabric / mods）
+
+bridge 默认以 `vanilla` 客户端连接服务器。如需连入要求声明 mod 列表
+的服务器，编辑 `server/config.json`：
+
+```jsonc
+{
+  "minecraft": {
+    "client_type": "neoforge",   // vanilla | forge | neoforge | fabric
+    "brand": "",                 // 留空则按 client_type 自动选择
+    "mods_dir": "mods",          // 相对 server/ 目录，扫描 *.jar 声明 mod 列表
+    "forge_mode": false          // 向后兼容：true 时等同 client_type="forge"
+  }
+}
+```
+
+**mods 目录**：`server/mods/`（默认）。把 mod 的 `.jar` 文件放进去即可，
+bridge 启动时扫描文件名解析 `modid@version` 并向服务器声明 mod 列表：
+
+| 文件名 | modid | version |
+|---|---|---|
+| `optifine-1.20.1.jar` | `optifine` | `1.20.1` |
+| `fabric-api@0.92.jar` | `fabric-api` | `0.92` |
+| `jei.jar` | `jei` | `""` |
+
+目录为空时不声明任何 mod（vanilla 模式可保持为空）。
+
+> ⚠️ **限制**：mineflayer/minecraft-protocol 不内置完整 Forge/Fabric 握手
+> 协议，本实现通过 `brand` + custom payload 仅对"检查 mod 是否存在但不
+> 校验二进制哈希"的宽松服务器有效。严格校验哈希的服务器会拒绝连接，
+> 需要完整 mod 协议库（如 `minecraft-protocol-forge`），超出本项目范围。
 
 ### 扩展工具
 

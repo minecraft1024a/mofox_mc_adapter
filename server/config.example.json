@@ -6,7 +6,14 @@
     "auth": "offline",
     "version": false,
     "hideErrors": false,
-    "world_path": ""
+    "world_path": "",
+    "skin_path": "",
+    "skin_host": "127.0.0.1",
+    "skin_port": 8098,
+    "client_type": "vanilla",
+    "forge_mode": false,
+    "brand": "",
+    "mods_dir": "mods"
   },
   "bridge": {
     "host": "127.0.0.1",
@@ -18,5 +25,20 @@
     "enabled": true,
     "interval": 5000,
     "max_attempts": 0
+  },
+  "security": {
+    "command_whitelist_enabled": false,
+    "command_whitelist": [],
+    "command_blacklist": [
+      "ban",
+      "ban-ip",
+      "kick",
+      "op",
+      "deop",
+      "stop",
+      "kill",
+      "pardon",
+      "pardon-ip"
+    ]
   }
 }

@@ -25,7 +25,7 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, Callable, TYPE_CHECKING
 
 from src.app.plugin_system.api import llm_api, send_api
 from src.app.plugin_system.base import BaseAgent
@@ -34,8 +34,12 @@ from src.core.components.types import ChatType
 from src.kernel.llm import LLMPayload, LLMUsable, ROLE, Text, ToolResult
 from src.kernel.logger import get_logger
 
+from .completion import CompleteGoalTool
 from .models import GoalRecord, GoalState, GoalStep
 from .store import GoalStore
+
+if TYPE_CHECKING:
+    from src.core.models.message import Message
 
 logger = get_logger("mc_goal_agent")
 
@@ -48,8 +52,8 @@ _MC_PLATFORM = "minecraft"
 #: ReAct 循环默认最大步数。
 _DEFAULT_MAX_STEPS = 20
 
-#: 进度通知间隔（每 N 步发一次进度）。
-_PROGRESS_INTERVAL = 3
+#: 默认进度通知间隔（每 N 步发一次进度）。
+_DEFAULT_PROGRESS_INTERVAL = 3
 
 
 class MCGoalAgent(BaseAgent):
@@ -78,8 +82,66 @@ class MCGoalAgent(BaseAgent):
     chatter_allow: list[str] = []
     chat_type: ChatType = ChatType.ALL
     associated_platforms: list[str] = [_MC_PLATFORM]
+    associated_types: list[str] = ["text"]
     dependencies: list[str] = []
-    usables: list[Any] = []  # 动态收集，见 _get_extra_usables
+    usables: list[Any] = [CompleteGoalTool]
+
+    async def execute_local_usable(
+        self,
+        usable_name: str,
+        message: "Message | None" = None,
+        task_observer: Callable[[asyncio.Task[None]], None] | None = None,
+        **kwargs: Any,
+    ) -> tuple[bool, Any]:
+        """使用 usable 所属插件实例执行私有工具。
+
+        Args:
+            usable_name: usable schema 名称或去掉类型前缀后的短名。
+            message: 当前消息。
+            task_observer: 后台任务观察回调。
+            **kwargs: 传递给 usable 的参数。
+
+        Returns:
+            ``(是否成功, 返回结果)``。
+
+        Raises:
+            ValueError: usable 不存在或所属插件未加载。
+        """
+        usable_cls: type[LLMUsable] | None = None
+        for candidate in self._get_all_usables():
+            function_schema = candidate.to_schema().get("function", {})
+            schema_name = function_schema.get("name")
+            if not isinstance(schema_name, str):
+                continue
+            short_name = schema_name
+            for prefix in ("tool-", "action-", "agent-"):
+                if short_name.startswith(prefix):
+                    short_name = short_name[len(prefix) :]
+                    break
+            if usable_name in {schema_name, short_name}:
+                usable_cls = candidate
+                break
+
+        if usable_cls is None:
+            raise ValueError(f"Agent 私有 usable 不存在: {usable_name}")
+
+        owner_plugin = self.plugin
+        owner_name = getattr(usable_cls, "_plugin_", "")
+        if owner_name and owner_name != getattr(type(self), "_plugin_", ""):
+            from src.app.plugin_system.api import plugin_api
+
+            owner_plugin = plugin_api.get_plugin(owner_name)
+            if owner_plugin is None:
+                raise ValueError(f"usable 所属插件未加载: {owner_name}")
+
+        return await llm_api.exec_llm_usable(
+            usable_cls,
+            plugin=owner_plugin,
+            stream_id=self.stream_id,
+            message=message,
+            kwargs=kwargs,
+            task_observer=task_observer,
+        )
 
     async def execute(
         self,
@@ -105,17 +167,23 @@ class MCGoalAgent(BaseAgent):
         gid = goal_id or f"goal_{uuid.uuid4().hex[:12]}"
         now = time.time()
 
-        record = GoalRecord(
-            goal_id=gid,
-            stream_id=self.stream_id,
-            platform=_MC_PLATFORM,
-            objective=objective,
-            state=GoalState.RUNNING,
-            created_at=now,
-            updated_at=now,
-            max_steps=max_steps,
-            created_by=created_by,
-        )
+        record = await store.load(gid) if goal_id else None
+        if record is None:
+            record = GoalRecord(
+                goal_id=gid,
+                stream_id=self.stream_id,
+                platform=_MC_PLATFORM,
+                objective=objective,
+                state=GoalState.RUNNING,
+                created_at=now,
+                updated_at=now,
+                max_steps=max_steps,
+                created_by=created_by,
+            )
+        else:
+            record.state = GoalState.RUNNING
+            record.conclusion = ""
+            record.updated_at = now
         await store.save(record)
 
         logger.info(f"GoalAgent 启动目标 {gid}：{objective}（max_steps={max_steps}）")
@@ -134,7 +202,7 @@ class MCGoalAgent(BaseAgent):
             record.conclusion = f"执行异常: {exc}"
             record.updated_at = time.time()
             await store.save(record)
-            logger.exception(f"目标 {gid} 执行异常")
+            logger.error(f"目标 {gid} 执行异常", exc_info=True)
             return False, _result_dict(record, record.conclusion)
 
         record.state = GoalState.COMPLETED if success else GoalState.FAILED
@@ -181,13 +249,25 @@ class MCGoalAgent(BaseAgent):
         response = await request.send(stream=False)
         await response
 
-        for step_index in range(record.max_steps):
+        config = self.plugin.config
+        agent_config = getattr(config, "agent", None) if config is not None else None
+        progress_notify = (
+            agent_config.progress_notify if agent_config is not None else True
+        )
+        progress_interval = max(
+            1,
+            agent_config.progress_interval
+            if agent_config is not None
+            else _DEFAULT_PROGRESS_INTERVAL,
+        )
+        first_step_index = len(record.steps)
+
+        for step_index in range(first_step_index, record.max_steps + 1):
             calls = response.call_list or []
             thought = (response.message or "").strip()
 
-            # LLM 未发起工具调用 -> 视为声明完成或放弃
+            # LLM 未发起工具调用 -> 违反显式完成协议
             if not calls:
-                conclusion = thought or "Agent 未输出任何内容"
                 step = GoalStep(
                     step_index=step_index,
                     thought=thought,
@@ -196,9 +276,84 @@ class MCGoalAgent(BaseAgent):
                 record.steps.append(step)
                 record.updated_at = time.time()
                 await store.save(record)
-                # 若思考内容包含完成标志，视为成功
-                success = _looks_complete(thought)
-                return success, conclusion
+                return False, "Agent 未调用 complete_goal 便停止执行"
+
+            completion_calls = [
+                call
+                for call in calls
+                if str(call.name) in {"complete_goal", "tool-complete_goal"}
+            ]
+            if completion_calls:
+                tool_calls_meta = [
+                    {
+                        "name": str(call.name),
+                        "args": call.args if isinstance(call.args, dict) else {},
+                        "call_id": call.id,
+                    }
+                    for call in calls
+                ]
+                if len(calls) != 1 or len(completion_calls) != 1:
+                    conclusion = "complete_goal 必须单独调用，不能与其他工具混用"
+                    step = GoalStep(
+                        step_index=step_index,
+                        thought=thought,
+                        tool_calls=tool_calls_meta,
+                        tool_results=[
+                            {
+                                "name": "complete_goal",
+                                "success": False,
+                                "result": conclusion,
+                            }
+                        ],
+                        timestamp=time.time(),
+                    )
+                    record.steps.append(step)
+                    record.updated_at = time.time()
+                    await store.save(record)
+                    return False, conclusion
+
+                completion_call = completion_calls[0]
+                call_args = (
+                    completion_call.args
+                    if isinstance(completion_call.args, dict)
+                    else {}
+                )
+                try:
+                    valid, result = await self.execute_local_usable(
+                        usable_name=str(completion_call.name),
+                        **call_args,
+                    )
+                except (TypeError, ValueError) as exc:
+                    valid = False
+                    result = {"error": str(exc)}
+
+                step = GoalStep(
+                    step_index=step_index,
+                    thought=thought,
+                    tool_calls=tool_calls_meta,
+                    tool_results=[
+                        {
+                            "name": str(completion_call.name),
+                            "success": bool(valid),
+                            "result": _truncate_result(result),
+                        }
+                    ],
+                    timestamp=time.time(),
+                )
+                record.steps.append(step)
+                record.updated_at = time.time()
+                await store.save(record)
+
+                if not valid or not isinstance(result, dict):
+                    return False, f"complete_goal 声明无效: {result}"
+                conclusion = str(result.get("conclusion", "")).strip()
+                declared_success = result.get("success")
+                if not conclusion or not isinstance(declared_success, bool):
+                    return False, f"complete_goal 声明无效: {result}"
+                return declared_success, conclusion
+
+            if step_index >= record.max_steps:
+                return False, f"目标在 {record.max_steps} 步内未完成"
 
             # 执行本轮全部工具调用
             tool_calls_meta: list[dict[str, Any]] = []
@@ -256,17 +411,12 @@ class MCGoalAgent(BaseAgent):
             await store.save(record)
 
             # 周期性进度通知
-            if step_index > 0 and step_index % _PROGRESS_INTERVAL == 0:
+            if progress_notify and (step_index + 1) % progress_interval == 0:
                 await self._notify_progress(record, step_index)
 
             # 下一轮：把工具结果回传给 LLM 继续推理
             response = await response.send(stream=False)
             await response
-
-            # 检查 LLM 是否在回传中声明完成
-            if not response.call_list and response.message:
-                if _looks_complete(response.message):
-                    return True, response.message.strip()
 
         # 超出最大步数
         return False, f"目标在 {record.max_steps} 步内未完成"
@@ -339,9 +489,11 @@ def _build_system_prompt(record: GoalRecord) -> str:
         "3. 根据工具返回结果反思，调整下一步策略。\n"
         "4. 重复直到目标完成。\n\n"
         "规则：\n"
-        "- 每轮可以调用一个或多个工具，也可以只输出思考不调用工具。\n"
-        "- 当你认为目标已经完成，请直接用自然语言输出成果摘要，不再调用任何工具。\n"
-        "- 如果发现目标无法完成（缺少资源/权限/不可达），请说明原因并不再调用工具。\n"
+        "- 目标尚未结束时，每轮必须调用一个或多个观察或动作工具。\n"
+        "- 目标完成时，必须单独调用 complete_goal(success=true, conclusion=成果摘要)。\n"
+        "- 确认目标无法完成时，必须单独调用 complete_goal(success=false, conclusion=失败原因)。\n"
+        "- complete_goal 不得与任何其他工具在同一轮调用。\n"
+        "- 只输出自然语言而不调用工具会被视为协议失败。\n"
         "- 优先用最小动作达成目标，避免无效探索。\n"
         "- 注意 bot 的生存状态（生命/饥饿），必要时先保证安全。\n"
         f"- 当前目标最多允许 {record.max_steps} 步，请合理规划。\n\n"
@@ -372,33 +524,6 @@ def _build_initial_user_prompt(record: GoalRecord) -> str:
         "请开始执行。建议先观察当前状态，再规划步骤。"
         f"{history_summary}"
     )
-
-
-def _looks_complete(text: str) -> bool:
-    """启发式判断 LLM 文本是否声明目标完成。
-
-    Args:
-        text: LLM 输出文本。
-
-    Returns:
-        是否包含完成标志词。
-    """
-    if not text:
-        return False
-    markers = (
-        "目标完成",
-        "已完成",
-        "任务完成",
-        "达成目标",
-        "成功完成",
-        "已完成目标",
-        "目标已达成",
-        "done",
-        "completed",
-        "finished",
-    )
-    lower = text.lower()
-    return any(m.lower() in lower for m in markers)
 
 
 def _truncate_result(result: Any, max_len: int = 800) -> Any:

@@ -11,15 +11,33 @@ Minecraft 目标代理插件：基于 ReAct（Reasoning + Acting）循环让 bot
 3. **行动**：LLM 选择 MC 工具 → 执行（移动/采集/合成/攻击等）
 4. **反思**：观察工具结果，更新历史，进入下一轮
 
-直到目标完成、达到最大步数或发生不可恢复错误。
+一次消息触发后，后台 Agent 会在同一个执行中连续调用 LLM 与工具，无需用户
+发送新消息推动下一步。直到 Agent 显式调用 `complete_goal`、达到最大步数或
+发生不可恢复错误。
+
+## 部署
+
+Neo-MoFox 插件加载器只扫描 `plugins/` 的一级子目录。本目录是适配器套件中的
+独立插件子项目，不能只把整个 `mofox_mc_adapter` 套件目录放进 `plugins/` 后
+期待递归发现。请把本目录单独链接或复制为一级插件：
+
+```bash
+# 在 Neo-MoFox 根目录；Windows 可使用目录联接或直接复制
+ln -s /path/to/mofox_mc_adapter/goal_agent_plugin plugins/mc_goal_agent
+```
+
+同时部署 `client/` 为 `plugins/mc_adapter`、`tools_plugin/` 为
+`plugins/mc_tools`。加载后组件签名为
+`mc_goal_agent:agent:mc_goal_agent`。
 
 ## 核心特性
 
 - **ReAct 循环引擎**：继承 `BaseAgent`，复用 MoFox 官方 Agent 机制
 - **多目标并发**：基于 `TaskManager` 起后台协程，支持同时跑多个目标
-- **持久化**：目标执行过程写入 `data/json_storage/mc_goal_agent/`，重启可恢复
-- **动态工具收集**：自动收集 `mc_tools` 注册的 `associated_platforms=["minecraft"]` 工具
-- **进度通知**：每 N 步向聊天流发送进度
+- **持久化恢复**：目标步骤写入 `data/json_storage/mc_goal_agent/`，重启后沿用原 `goal_id` 和历史步骤继续执行
+- **动态工具收集**：收集已激活的 Minecraft 工具，并使用各工具所属插件实例执行
+- **显式完成协议**：私有 `complete_goal(success, conclusion)` 工具可靠区分成功与失败
+- **结果通知**：按配置发送周期进度，并在成功、失败、取消或异常后回送最终结果
 - **关键词触发**：用户消息以「代理完成: <目标>」开头即触发
 
 ## 触发方式
@@ -38,7 +56,7 @@ Minecraft 目标代理插件：基于 ReAct（Reasoning + Acting）循环让 bot
 
 ## 配置说明
 
-配置文件位于 `data/config/mc_goal_agent.json`（首次加载自动生成）。
+配置文件位于 `config/plugins/mc_goal_agent/config.toml`（首次加载自动生成）。
 
 | 配置项 | 默认值 | 说明 |
 |--------|--------|------|
@@ -71,6 +89,7 @@ goal_agent_plugin/
     ├── __init__.py          # 组件导出
     ├── models.py            # 数据模型（GoalRecord/GoalStep/GoalState）
     ├── store.py             # 持久化层（storage_api）
+    ├── completion.py        # Agent 私有 complete_goal 工具
     ├── agent.py             # MCGoalAgent ReAct 引擎
     ├── manager.py           # GoalAgentManager 并发管理
     └── event_handler.py     # MCGoalTriggerHandler 触发器
@@ -105,13 +124,15 @@ MCGoalTriggerHandler.execute()
         │    ├─ 注入 SYSTEM/USER payload
         │    └─ 循环 max_steps:
         │         ├─ LLM 返回 call_list?
+        │         ├─ complete_goal? → 按 success 显式结束
         │         ├─ execute_local_usable() 执行工具
         │         ├─ add_payload(TOOL_RESULT)
         │         ├─ 持久化 GoalStep
         │         ├─ 周期进度通知
         │         └─ response.send() 续发下一轮
         ├─ 更新 state (COMPLETED/FAILED)
-        └─ 持久化 conclusion
+        ├─ 持久化 conclusion
+        └─ 回送最终状态、结论与步骤数
 ```
 
 ## 依赖
@@ -131,6 +152,25 @@ MCGoalTriggerHandler.execute()
 - 可通过 `GoalStore.list_all()` / `list_active()` / `list_by_stream()` 查询
 
 ## 开发说明
+
+### 框架 Agent 边界
+
+Neo-MoFox 已提供 `BaseAgent`、Agent 私有 usables、统一 usable 执行器、
+`agent_api.execute_agent()` 与 `TaskManager`，但 `BaseAgent` 不会自动执行
+ReAct 循环。具体 Agent 仍需负责“LLM → 工具 → 结果 → 下一轮 LLM”的循环。
+本插件保留目标持久化和有界循环，同时复用上述框架能力。
+
+### 显式完成协议
+
+内部 LLM 只能通过 Agent 私有工具结束目标：
+
+```text
+complete_goal(success=true, conclusion="已收集 64 个圆石")
+complete_goal(success=false, conclusion="目标区域不可达")
+```
+
+`complete_goal` 必须单独调用。普通自然语言即使包含“任务完成”也不会被视为
+成功；没有工具调用会作为协议失败结束，避免“尚未完成”被关键词误判。
 
 ### ReAct 循环参考
 
@@ -152,13 +192,18 @@ registry.get_by_type(ComponentType.TOOL)
   → 过滤 status == ACTIVE
 ```
 
+动态工具仍属于原注册插件。`BaseAgent.execute_local_usable()` 会读取组件的
+`_plugin_` 元数据并取得对应插件实例，避免用 `mc_goal_agent` 的配置错误构造
+`mc_tools` 或其他 Minecraft 插件提供的工具。
+
 ### 重启恢复
 
 插件加载时 `GoalAgentManager.recover_pending_goals()` 会：
 
 - 读取所有未完成目标（pending/running/paused）
-- running 重置为 pending（内存态已丢失，从头跑）
-- 重新投递执行
+- running 重置为 pending 后使用原 `goal_id` 重新投递
+- `MCGoalAgent` 读取原记录和历史步骤，从剩余步数继续执行
+- 不创建重复目标记录
 
 ## 许可证
 

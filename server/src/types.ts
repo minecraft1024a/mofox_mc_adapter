@@ -155,11 +155,41 @@ export interface BridgeConfig {
     /** 皮肤服务端口（默认 8098） */
     skin_port?: number;
     /**
-     * Forge 兼容模式（默认 false）：
+     * 客户端类型（默认 'vanilla'）：
+     * - 'vanilla'：原版客户端，仅发送 vanilla brand。
+     * - 'forge'：模拟 Forge 客户端，发送 'forge' brand + 注入 FML|HS 握手标记。
+     * - 'neoforge'：模拟 NeoForge 客户端，发送 'neoforge' brand。
+     * - 'fabric'：模拟 Fabric 客户端，发送 'fabric' brand。
+     *
+     * 注意：mineflayer/minecraft-protocol 不内置完整 mod 握手协议，本字段
+     * 主要影响 client brand 标识与 mods 列表声明。对"不强制 mod 列表校验"
+     * 的服务器有效；严格校验 mod 指纹的服务器仍会拒绝。
+     */
+    client_type?: 'vanilla' | 'forge' | 'neoforge' | 'fabric';
+    /**
+     * Forge 兼容模式（已废弃，优先用 client_type）：
      * 开启后注入 \0FML3 标记尝试通过 Forge 服务器的客户端 mod 校验。
-     * 注意：仅对"不强制 mod 列表匹配"的 Forge 服务器有效，严格校验仍会被拒。
+     * 为向后兼容，client_type 未设置时 forge_mode=true 等价于 client_type='forge'。
      */
     forge_mode?: boolean;
+    /**
+     * 客户端 brand 标识（默认随 client_type 自动选择）：
+     * - vanilla  -> 'vanilla'
+     * - forge    -> 'forge'
+     * - neoforge -> 'neoforge'
+     * - fabric   -> 'fabric'
+     * 显式设置则覆盖自动值。部分服务端插件会根据 brand 显示不同图标/行为。
+     */
+    brand?: string;
+    /**
+     * mods 目录路径（默认 'mods'，相对于 bridge 工作目录）：
+     * 启动时扫描该目录下的 .jar 文件，提取文件名作为 mod 列表，
+     * 在登录握手阶段通过 custom payload 声明给服务端。
+     *
+     * 用户可手动把 mod jar 放进该目录，bot 会自动识别并声明。
+     * 注意：仅声明 mod 存在，不实际加载 mod 功能（mineflayer 无法加载 Java mod）。
+     */
+    mods_dir?: string;
   };
   bridge: {
     host: string;

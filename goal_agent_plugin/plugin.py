@@ -91,7 +91,7 @@ class MCGoalAgentPlugin(BasePlugin):
             try:
                 recovered = await manager.recover_pending_goals()
             except Exception:  # noqa: BLE001 - 恢复失败不阻断插件加载
-                logger.exception("恢复未完成目标失败")
+                logger.error("恢复未完成目标失败", exc_info=True)
 
         logger.info(
             f"mc_goal_agent 插件已加载（agent=mc_goal_agent, "
@@ -105,6 +105,6 @@ class MCGoalAgentPlugin(BasePlugin):
             try:
                 await manager.shutdown()
             except Exception:  # noqa: BLE001 - 卸载兜底
-                logger.exception("关闭 GoalAgentManager 失败")
+                logger.error("关闭 GoalAgentManager 失败", exc_info=True)
             self._goal_agent_manager = None
         logger.info("mc_goal_agent 插件已卸载")

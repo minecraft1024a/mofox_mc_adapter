@@ -23,7 +23,11 @@ s4u.s4u
 llm_tool_benchmark_results.json
 MaiBot-Napcat-Adapter-main
 MaiBot-Napcat-Adapter
-/test
+/test/*
+!/test/goal_agent_plugin/
+/test/goal_agent_plugin/*
+!/test/goal_agent_plugin/test_agent_completion.py
+!/test/goal_agent_plugin/test_manager_lifecycle.py
 MaiBot-dev.code-workspace
 /log_debug
 /src/test

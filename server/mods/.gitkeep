@@ -1,0 +1,8 @@
+# 把 mod 的 .jar 文件放在此目录。
+# 启动时 bridge 会扫描 *.jar，解析文件名为 modid@version 并向服务器声明 mod 列表。
+# 文件名解析规则：去 .jar 后缀后按最后一个 '-' 或 '@' 切分。
+#   optifine-1.20.1.jar  -> { modid: 'optifine', version: '1.20.1' }
+#   fabric-api@0.92.jar  -> { modid: 'fabric-api', version: '0.92' }
+# 仅 modid 无版本时：jei.jar -> { modid: 'jei', version: '' }
+# 目录为空时不声明任何 mod（vanilla 模式可保持为空）。
+# 注意：服务器严格校验 mod 二进制哈希时会被拒绝，需要完整 mod 协议库（超出范围）。

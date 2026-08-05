@@ -14,7 +14,10 @@ const DEFAULT_CONFIG: BridgeConfig = {
     skin_path: '',
     skin_host: '127.0.0.1',
     skin_port: 8098,
+    client_type: 'vanilla',
     forge_mode: false,
+    brand: '',
+    mods_dir: 'mods',
   },
   bridge: {
     host: '127.0.0.1',
@@ -77,6 +80,16 @@ function readEnvOverrides(): Partial<BridgeConfig> {
     setPath(overrides, ['minecraft', 'version'], /^\d+(\.\d+)+$/.test(v) ? v : false);
   }
   if (env.MC_WORLD_PATH) setPath(overrides, ['minecraft', 'world_path'], env.MC_WORLD_PATH);
+  if (env.MC_CLIENT_TYPE) {
+    const ct = env.MC_CLIENT_TYPE as 'vanilla' | 'forge' | 'neoforge' | 'fabric';
+    setPath(overrides, ['minecraft', 'client_type'], ct);
+  }
+  if (env.MC_BRAND) setPath(overrides, ['minecraft', 'brand'], env.MC_BRAND);
+  if (env.MC_MODS_DIR) setPath(overrides, ['minecraft', 'mods_dir'], env.MC_MODS_DIR);
+  if (env.MC_FORGE_MODE) {
+    setPath(overrides, ['minecraft', 'forge_mode'], env.MC_FORGE_MODE === 'true' || env.MC_FORGE_MODE === '1');
+  }
+  if (env.MC_SKIN_PATH) setPath(overrides, ['minecraft', 'skin_path'], env.MC_SKIN_PATH);
   if (env.MC_BRIDGE_HOST) setPath(overrides, ['bridge', 'host'], env.MC_BRIDGE_HOST);
   if (env.MC_BRIDGE_PORT) setPath(overrides, ['bridge', 'port'], Number(env.MC_BRIDGE_PORT));
   if (env.MC_BRIDGE_SECRET) setPath(overrides, ['bridge', 'secret'], env.MC_BRIDGE_SECRET);
